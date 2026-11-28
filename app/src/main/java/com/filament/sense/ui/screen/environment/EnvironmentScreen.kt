@@ -62,7 +62,7 @@ fun EnvironmentScreen(
             val e = env
             if (e == null) {
                 Text(
-                    "Немає даних BME280 — підключись до пристрою або перевір датчик.",
+                    "Немає даних BME280. Підключіть пристрій або перевірте датчик.",
                     modifier = Modifier.padding(16.dp),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

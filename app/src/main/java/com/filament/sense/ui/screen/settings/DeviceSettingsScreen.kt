@@ -1,9 +1,18 @@
 package com.filament.sense.ui.screen.settings
 
 import androidx.compose.foundation.background
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -45,6 +54,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavController
 
 /** Contract v2 §8 settings, previously only reachable with `cfg set` from the console. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun DeviceSettingsScreen(
     navController: NavController,
@@ -70,6 +80,9 @@ fun DeviceSettingsScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
+                // Edge-to-edge (targetSdk 36) ignores adjustResize: keep fields above the keyboard.
+                .consumeWindowInsets(innerPadding)
+                .imePadding()
                 .verticalScroll(rememberScrollState()),
         ) {
             Row(
@@ -101,13 +114,16 @@ fun DeviceSettingsScreen(
             }
 
             Section("Час") {
-                Row(modifier = Modifier.fillMaxWidth()) {
+                // FlowRow: in a Row the last chip got squeezed into one letter per line.
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
                     TIMEZONE_PRESETS.forEach { (label, tz) ->
                         FilterChip(
                             selected = d.timezone == tz,
                             onClick = { viewModel.edit { copy(timezone = tz) } },
-                            label = { Text(label, fontSize = 12.sp) },
-                            modifier = Modifier.padding(end = 6.dp),
+                            label = { Text(label, fontSize = 12.sp, maxLines = 1) },
                         )
                     }
                 }
@@ -117,7 +133,18 @@ fun DeviceSettingsScreen(
             Section("Telegram") {
                 Toggle("Надсилати звіти й алерти", d.telegramEnabled) { v -> viewModel.edit { copy(telegramEnabled = v) } }
                 Secret("Токен бота", d.telegramToken, cfg.telegramHasToken) { v -> viewModel.edit { copy(telegramToken = v) } }
-                Field("Chat ID", d.telegramChat, KeyboardType.Number) { v -> viewModel.edit { copy(telegramChat = v) } }
+                val chatIsBot = d.telegramChat.trim().let { it.startsWith("@") && it.endsWith("bot", ignoreCase = true) }
+                Field(
+                    "Chat ID",
+                    d.telegramChat,
+                    KeyboardType.Text,
+                    supporting = if (chatIsBot) {
+                        "Це ім'я бота: Telegram не дозволяє боту писати іншому боту. Потрібен ваш числовий ID — напишіть боту /start і подивіться chat.id у getUpdates або в @userinfobot."
+                    } else {
+                        "Ваш числовий ID (напр. 123456789) або @канал, де бот — адміністратор"
+                    },
+                    isError = chatIsBot,
+                ) { v -> viewModel.edit { copy(telegramChat = v) } }
             }
 
             Section("Принтер Bambu (LAN)") {
@@ -150,19 +177,6 @@ fun DeviceSettingsScreen(
 
             Spacer(Modifier.height(16.dp))
 
-            Section("Про пристрій") {
-                val info = state.info
-                val snap = state.snapshot
-                InfoRow("Прошивка", info?.firmware ?: "—")
-                InfoRow("ESP-IDF", info?.idf ?: "—")
-                InfoRow("Працює", snap?.uptimeSeconds?.let(::formatUptime) ?: "—")
-                InfoRow("Wi-Fi", if (snap?.wifiUp == true) "підключено, ${info?.wifiRssi ?: 0} dBm" else "не підключено")
-                InfoRow("Принтер", if (snap?.printerLink == true) "на зв'язку" else "не на зв'язку")
-                InfoRow("Час", if (snap?.timeSynced == true) "синхронізовано" else "не синхронізовано")
-                InfoRow("Мінімум вільної пам'яті", info?.heapMin?.let { "${it / 1024} КБ" } ?: "—")
-                InfoRow("Причина старту", info?.resetReason ?: "—")
-            }
-
             OutlinedButton(
                 onClick = { viewModel.askReset(true) },
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).height(48.dp),
@@ -186,13 +200,6 @@ fun DeviceSettingsScreen(
     }
 }
 
-private fun formatUptime(seconds: Long): String {
-    val d = seconds / 86_400
-    val h = (seconds % 86_400) / 3600
-    val m = (seconds % 3600) / 60
-    return if (d > 0) "$d д $h год" else "$h год $m хв"
-}
-
 @Composable
 private fun Section(title: String, content: @Composable () -> Unit) {
     Column(
@@ -213,31 +220,53 @@ private fun Section(title: String, content: @Composable () -> Unit) {
 }
 
 @Composable
-private fun Field(label: String, value: String, keyboard: KeyboardType = KeyboardType.Text, onChange: (String) -> Unit) {
+private fun Field(
+    label: String,
+    value: String,
+    keyboard: KeyboardType = KeyboardType.Text,
+    supporting: String? = null,
+    isError: Boolean = false,
+    onChange: (String) -> Unit,
+) {
     OutlinedTextField(
         value = value,
         onValueChange = onChange,
         label = { Text(label) },
+        supportingText = supporting?.let { { Text(it) } },
+        isError = isError,
         singleLine = true,
         keyboardOptions = KeyboardOptions(keyboardType = keyboard),
         modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
     )
 }
 
-/** Write-only secret: the device never returns it, only whether it is set. */
+/**
+ * Write-only secret: the device never returns it, only whether it is set. A set secret shows
+ * as dots while the field is idle, so it does not look empty; focusing it lets you type a new one.
+ */
 @Composable
 private fun Secret(label: String, value: String, isSet: Boolean, onChange: (String) -> Unit) {
+    var focused by remember { mutableStateOf(false) }
+    val showMask = isSet && value.isEmpty() && !focused
     OutlinedTextField(
-        value = value,
-        onValueChange = onChange,
+        value = if (showMask) SECRET_MASK else value,
+        onValueChange = { if (!showMask) onChange(it) },
         label = { Text(label) },
-        placeholder = { Text(if (isSet) "Задано — введи новий, щоб змінити" else "Не задано") },
+        placeholder = { Text(if (isSet) "Введіть новий, щоб змінити" else "Не задано") },
+        supportingText = if (isSet && value.isEmpty()) {
+            { Text("Задано на пристрої") }
+        } else null,
         singleLine = true,
-        visualTransformation = PasswordVisualTransformation(),
+        visualTransformation = if (showMask) VisualTransformation.None else PasswordVisualTransformation(),
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-        modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(bottom = 8.dp)
+            .onFocusChanged { focused = it.isFocused },
     )
 }
+
+private const val SECRET_MASK = "••••••••"
 
 @Composable
 private fun Toggle(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
@@ -247,13 +276,5 @@ private fun Toggle(label: String, checked: Boolean, onChange: (Boolean) -> Unit)
     ) {
         Text(label, modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
         Switch(checked = checked, onCheckedChange = onChange)
-    }
-}
-
-@Composable
-private fun InfoRow(label: String, value: String) {
-    Row(modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp)) {
-        Text(label, modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Text(value, style = MaterialTheme.typography.bodyMedium)
     }
 }

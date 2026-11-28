@@ -57,7 +57,11 @@ import androidx.core.content.ContextCompat
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavController
+import com.filament.sense.BuildConfig
+import com.filament.sense.domain.model.DeviceInfo
+import com.filament.sense.domain.model.DeviceSnapshot
 import com.filament.sense.domain.model.DeviceState
+import com.filament.sense.ui.components.DeviceIllustration
 import com.filament.sense.ui.components.BottomNav
 import com.filament.sense.ui.components.StatusBadge
 import com.filament.sense.ui.navigation.Screen
@@ -142,21 +146,7 @@ fun SettingsScreen(
             // ── Картка Пристрій ──────────────────────────────────────────
             SettingsCard(title = "Пристрій") {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(
-                        modifier = Modifier
-                            .size(36.dp)
-                            .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.15f)),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
-                            text = "F",
-                            style = MaterialTheme.typography.bodyMedium.copy(
-                                fontWeight = FontWeight.Bold, fontSize = 16.sp,
-                            ),
-                            color = MaterialTheme.colorScheme.primary,
-                        )
-                    }
+                    DeviceIllustration(modifier = Modifier.size(40.dp))
                     Spacer(modifier = Modifier.width(12.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
@@ -195,6 +185,11 @@ fun SettingsScreen(
                     }
                 }
 
+                if (isConnected) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    DeviceInfoRows(info = state.info, snapshot = state.snapshot)
+                }
+
                 HorizontalDivider(
                     modifier = Modifier.padding(vertical = 10.dp),
                     color = MaterialTheme.colorScheme.outline.copy(alpha = 0.3f),
@@ -220,6 +215,27 @@ fun SettingsScreen(
                         )
                     }
                 } else {
+                    if (state.mac != null) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { viewModel.reconnect() },
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = "Підключити",
+                                style = MaterialTheme.typography.bodyMedium.copy(fontSize = 15.sp),
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Text(
+                                text = "›",
+                                style = MaterialTheme.typography.titleMedium.copy(fontSize = 20.sp),
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(14.dp))
+                    }
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -227,7 +243,7 @@ fun SettingsScreen(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
-                            text = "Підключити пристрій",
+                            text = if (state.mac != null) "Знайти інший пристрій" else "Підключити пристрій",
                             style = MaterialTheme.typography.bodyMedium.copy(fontSize = 15.sp),
                             color = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.weight(1f),
@@ -311,7 +327,7 @@ fun SettingsScreen(
                         modifier = Modifier.weight(1f),
                     )
                     Text(
-                        text = "1.0.0",
+                        text = "${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
                         style = MaterialTheme.typography.bodyMedium.copy(fontSize = 15.sp),
                         color = MaterialTheme.colorScheme.onSurface,
                     )
@@ -436,5 +452,37 @@ private fun SettingsCard(
             color = MaterialTheme.colorScheme.outline.copy(alpha = 0.3f),
         )
         content()
+    }
+}
+
+@Composable
+private fun DeviceInfoRows(info: DeviceInfo?, snapshot: DeviceSnapshot?) {
+    InfoRow("Прошивка", info?.firmware ?: "—")
+    InfoRow("ESP-IDF", info?.idf ?: "—")
+    InfoRow("Працює", snapshot?.uptimeSeconds?.let(::formatUptime) ?: "—")
+    InfoRow("Wi-Fi", if (snapshot?.wifiUp == true) "підключено, ${info?.wifiRssi ?: 0} dBm" else "не підключено")
+    InfoRow("Принтер", if (snapshot?.printerLink == true) "на зв'язку" else "не на зв'язку")
+    InfoRow("Час", if (snapshot?.timeSynced == true) "синхронізовано" else "не синхронізовано")
+    InfoRow("Мінімум вільної пам'яті", info?.heapMin?.let { "${it / 1024} КБ" } ?: "—")
+    InfoRow("Причина старту", info?.resetReason ?: "—")
+}
+
+private fun formatUptime(seconds: Long): String {
+    val d = seconds / 86_400
+    val h = (seconds % 86_400) / 3600
+    val m = (seconds % 3600) / 60
+    return if (d > 0) "$d д $h год" else "$h год $m хв"
+}
+
+@Composable
+private fun InfoRow(label: String, value: String) {
+    Row(modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp)) {
+        Text(
+            label,
+            modifier = Modifier.weight(1f),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Text(value, style = MaterialTheme.typography.bodyMedium)
     }
 }

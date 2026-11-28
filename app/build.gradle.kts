@@ -6,6 +6,16 @@ plugins {
     alias(libs.plugins.hilt.android)
 }
 
+// Version from git: versionCode = commit count, debug builds carry the commit hash, so the
+// Settings screen shows which build is actually installed.
+fun git(vararg args: String): String = providers.exec {
+    commandLine("git", *args)
+    isIgnoreExitValue = true
+}.standardOutput.asText.get().trim()
+
+val gitCommitCount = git("rev-list", "--count", "HEAD").toIntOrNull() ?: 1
+val gitHash = git("rev-parse", "--short", "HEAD").ifEmpty { "nogit" }
+
 android {
     namespace = "com.filament.sense"
     compileSdk {
@@ -18,13 +28,16 @@ android {
         applicationId = "com.filament.sense"
         minSdk = 31
         targetSdk = 36
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = gitCommitCount
+        versionName = "2.0.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
     buildTypes {
+        debug {
+            versionNameSuffix = "-dev+$gitHash"
+        }
         release {
             isMinifyEnabled = false
             proguardFiles(

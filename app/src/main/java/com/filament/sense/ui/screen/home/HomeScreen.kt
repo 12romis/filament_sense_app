@@ -51,6 +51,7 @@ import androidx.navigation.NavController
 import com.filament.sense.R
 import com.filament.sense.domain.model.DeviceState
 import com.filament.sense.domain.model.SpoolSlot
+import com.filament.sense.ui.components.DeviceIllustration
 import com.filament.sense.ui.components.BottomNav
 import com.filament.sense.ui.components.DataRow
 import com.filament.sense.ui.components.EnvDataCard
@@ -215,7 +216,8 @@ private fun LinkIssueBanner(issue: LinkIssue, modifier: Modifier = Modifier) {
     val (title, body) = when (issue) {
         LinkIssue.PAIRING_REQUIRED ->
             "Потрібне сполучення" to
-                "Утримуй кнопку 1 на FilamentSense 3 секунди (світлодіод часто заблимає) і підключись ще раз протягом 2 хвилин."
+                "Затисніть кнопку 1 на FilamentSense на 3 секунди — синій світлодіод почне часто блимати. " +
+                "Після цього є 2 хвилини, щоб натиснути «Підключити» і підтвердити запит на сполучення."
         LinkIssue.PROTOCOL_MISMATCH ->
             "Несумісна прошивка" to
                 "Пристрій не підтримує протокол v2. Онови прошивку FilamentSense."
@@ -373,40 +375,6 @@ private fun EmptyDeviceState(onAddDevice: () -> Unit) {
                 style = MaterialTheme.typography.titleSmall.copy(fontSize = 15.sp),
             )
         }
-    }
-}
-
-// Ілюстрація пристрою — перебудована з SVG (Figma 17:76)
-@Composable
-private fun DeviceIllustration(modifier: Modifier = Modifier) {
-    val primary = MaterialTheme.colorScheme.primary
-    val primaryContainer = MaterialTheme.colorScheme.primaryContainer
-    val surfaceVariant = MaterialTheme.colorScheme.surfaceVariant
-
-    Canvas(modifier = modifier) {
-        val s = size.minDimension / 200f           // scale factor (SVG viewBox = 200×200)
-        val cx = size.width / 2
-        val cy = size.height / 2
-
-        // Clip всього малювання до кола щоб бар не виходив за межі
-        val circlePath = Path().apply { addOval(Rect(center = Offset(cx, cy), radius = size.minDimension / 2)) }
-        clipPath(circlePath) {
-            // Зовнішнє коло (#2C2C2C = surfaceVariant), r=100
-            drawCircle(color = surfaceVariant, radius = size.minDimension / 2, center = Offset(cx, cy))
-            // Середнє коло (#383838), r=67
-            drawCircle(color = Color(0xFF383838), radius = 67f * s, center = Offset(cx, cy))
-            // PrimaryContainer (темно-бурштиновий), r=33
-            drawCircle(color = primaryContainer, radius = 33f * s, center = Offset(cx, cy))
-            // Центральна бурштинова крапка, r=16
-            drawCircle(color = primary, radius = 16f * s, center = Offset(cx, cy))
-            // Нижня бурштинова смужка — "підставка" котушки (clipPath не дає їй виходити за коло)
-            drawRoundRect(
-                color = primary,
-                topLeft = Offset(16f * s, 182f * s),
-                size = Size(168f * s, 18f * s),
-                cornerRadius = CornerRadius(3f * s),
-            )
-        } // end clipPath
     }
 }
 

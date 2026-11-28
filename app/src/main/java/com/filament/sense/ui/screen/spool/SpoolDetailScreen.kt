@@ -58,8 +58,6 @@ import androidx.navigation.NavController
 import com.filament.sense.domain.model.Measurement
 import com.filament.sense.ui.components.BottomNav
 import com.filament.sense.ui.components.DataRow
-import com.filament.sense.ui.components.EnvDataCard
-import com.filament.sense.ui.components.EnvHistoryChart
 import com.filament.sense.ui.components.ThresholdBar
 import com.filament.sense.ui.components.WeightHistoryChart
 import com.filament.sense.ui.util.formatWeight
@@ -221,7 +219,14 @@ fun SpoolDetailScreen(
                 DataRow(icon = "📦", label = "Вага брутто", value = "${spool.grossWeightGrams.toInt().formatWeight()} г", fontSize = 14)
                 Spacer(modifier = Modifier.height(10.dp))
                 val baselineStr = if (spool.baselineWeight > 0f) "${spool.baselineWeight.toInt().formatWeight()} г" else "—"
-                DataRow(icon = "📫", label = "Початкова вага брутто", value = baselineStr, fontSize = 14)
+                // Baseline = gross weight weighed when the spool was registered; remaining is
+                // counted from it (ADR 0005), so it stays visible next to the current gross.
+                DataRow(icon = "📫", label = "Брутто при реєстрації", value = baselineStr, fontSize = 14)
+                if (spool.baselineWeight > 0f) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    val spent = (spool.baselineWeight - spool.grossWeightGrams).coerceAtLeast(0f).toInt()
+                    DataRow(icon = "➖", label = "Витрачено", value = "${spent.formatWeight()} г", fontSize = 14)
+                }
                 Spacer(modifier = Modifier.height(10.dp))
                 val syncStr = spool.syncTimestamp?.let { ts ->
                     SimpleDateFormat("dd.MM.yyyy HH:mm", Locale.getDefault()).format(Date(ts))
@@ -279,67 +284,12 @@ fun SpoolDetailScreen(
 
             Spacer(modifier = Modifier.height(12.dp))
 
-            // ── Thresholds ───────────────────────────────────────────────
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp)
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(MaterialTheme.colorScheme.surface)
-                    .padding(16.dp),
-            ) {
-                Text(
-                    text = "Пороги сповіщень",
-                    style = MaterialTheme.typography.bodyMedium.copy(fontSize = 15.sp),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                HorizontalDivider(
-                    modifier = Modifier.padding(vertical = 10.dp),
-                    color = MaterialTheme.colorScheme.outline.copy(alpha = 0.3f),
-                )
-                DataRow(
-                    icon = "⚠️", label = ThresholdType.WARNING.label,
-                    value = "${state.thresholdWarning.formatWeight()} г", fontSize = 14,
-                    // onEdit = { } — тимчасово вимкнено
-                )
-                Spacer(modifier = Modifier.height(10.dp))
-                DataRow(
-                    icon = "🔴", label = ThresholdType.CRITICAL.label,
-                    value = "${state.thresholdCritical.formatWeight()} г", fontSize = 14,
-                    // onEdit = { } — тимчасово вимкнено
-                )
-                Spacer(modifier = Modifier.height(10.dp))
-                Text(
-                    text = "Пороги задаються в налаштуваннях пристрою. Кінець котушки визначає датчик філаменту принтера.",
-                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-
-            Spacer(modifier = Modifier.height(12.dp))
-
-            if (spool.isActive) {
-                state.envData?.let { env ->
-                    EnvDataCard(
-                        envData = env,
-                        modifier = Modifier.padding(horizontal = 16.dp),
-                    )
-                    Spacer(modifier = Modifier.height(12.dp))
-                }
-            }
-
             // ── History charts ───────────────────────────────────────────
             WeightHistoryChart(
                 measurements = state.measurements,
                 modifier = Modifier.padding(horizontal = 16.dp),
             )
 
-            Spacer(modifier = Modifier.height(12.dp))
-
-            EnvHistoryChart(
-                measurements = state.measurements,
-                modifier = Modifier.padding(horizontal = 16.dp),
-            )
 
             Spacer(modifier = Modifier.height(12.dp))
 

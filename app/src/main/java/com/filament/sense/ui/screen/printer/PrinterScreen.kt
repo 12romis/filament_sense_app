@@ -39,6 +39,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExposedDropdownMenuBox
+import androidx.compose.material3.MenuAnchorType
 import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -947,9 +948,8 @@ private fun ReprintBottomSheet(
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var fileOverride by remember { mutableStateOf("") }
-    var bedText by remember(defaultBedCelsius) { mutableStateOf(defaultBedCelsius.toString()) }
-    val bed = bedText.toIntOrNull()
-    val bedValid = bed != null && bed in 0..110
+    var bedValue by remember(defaultBedCelsius) { mutableFloatStateOf(defaultBedCelsius.coerceIn(0, 110).toFloat()) }
+    val bed = bedValue.roundToInt()
     var dropdownExpanded by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) { onOpen() }
@@ -1015,77 +1015,43 @@ private fun ReprintBottomSheet(
                 }
             } else {
                 // ── Normal confirmation state ─────────────────────────────────
+                // The file is the decision here; the bed temperature is a secondary tweak.
                 Text(
                     text = "Повторити друк",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold,
                 )
-                Spacer(Modifier.height(12.dp))
-                if (fileName.isNotEmpty()) {
-                    Text(
-                        text = "Файл:",
-                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        text = fileName,
-                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp),
-                        fontWeight = FontWeight.Normal,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        textAlign = TextAlign.Center,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Spacer(Modifier.height(6.dp))
-                }
-                Text(
-                    text = "Перед друком стіл поступово прогріється до вказаної температури.",
-                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    textAlign = TextAlign.Center,
-                )
-                Spacer(Modifier.height(12.dp))
-                TemperatureField(
-                    value = bedText,
-                    onValueChange = { bedText = it },
-                    label = "Температура столу, °C",
-                    isError = !bedValid,
-                    supporting = "0…110 °C; за замовчуванням — з налаштувань пристрою",
-                )
                 Spacer(Modifier.height(16.dp))
+                val canPick = filesList.isNotEmpty()
                 ExposedDropdownMenuBox(
-                    expanded = dropdownExpanded && filesList.isNotEmpty(),
-                    onExpandedChange = { if (filesList.isNotEmpty()) dropdownExpanded = it },
+                    expanded = dropdownExpanded && canPick,
+                    onExpandedChange = { if (canPick) dropdownExpanded = it },
                 ) {
+                    // Read-only: choosing from the printer's recent files, no keyboard.
                     OutlinedTextField(
-                        value = fileOverride,
-                        onValueChange = { fileOverride = it; dropdownExpanded = false },
+                        value = fileOverride.ifEmpty { fileName },
+                        onValueChange = {},
+                        readOnly = true,
                         label = { Text("Файл для друку") },
-                        placeholder = { Text("myfile_plate_2.gcode") },
+                        placeholder = { Text("Немає файлів") },
+                        supportingText = if (!canPick) {
+                            { Text("Принтер ще не повідомив останні файли") }
+                        } else null,
                         maxLines = 2,
-                        textStyle = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
-                        trailingIcon = {
-                            if (filesList.isNotEmpty())
-                                ExposedDropdownMenuDefaults.TrailingIcon(dropdownExpanded)
-                        },
+                        textStyle = MaterialTheme.typography.bodyMedium,
+                        trailingIcon = { if (canPick) ExposedDropdownMenuDefaults.TrailingIcon(dropdownExpanded) },
                         modifier = Modifier
-                            .menuAnchor()
+                            .menuAnchor(MenuAnchorType.PrimaryNotEditable)
                             .fillMaxWidth(),
                     )
-                    if (filesList.isNotEmpty()) {
+                    if (canPick) {
                         ExposedDropdownMenu(
                             expanded = dropdownExpanded,
                             onDismissRequest = { dropdownExpanded = false },
                         ) {
                             filesList.forEach { file ->
                                 DropdownMenuItem(
-                                    text = {
-                                        Text(
-                                            text = file,
-                                            style = MaterialTheme.typography.bodySmall,
-                                        )
-                                    },
+                                    text = { Text(text = file, style = MaterialTheme.typography.bodyMedium) },
                                     onClick = {
                                         fileOverride = file
                                         dropdownExpanded = false
@@ -1096,12 +1062,41 @@ private fun ReprintBottomSheet(
                     }
                 }
                 Spacer(Modifier.height(16.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "Стіл перед друком",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Text(
+                        text = "$bed°C",
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+                Slider(
+                    value = bedValue,
+                    onValueChange = { bedValue = it },
+                    valueRange = 0f..110f,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Text(
+                    text = "Стіл прогріється поступово, потім почнеться друк. Типово $defaultBedCelsius°C — з налаштувань пристрою.",
+                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(Modifier.height(16.dp))
                 Button(
-                    onClick = { onConfirm(fileOverride.trim(), bed) },
-                    enabled = bedValid,
+                    onClick = { onConfirm(fileOverride.ifEmpty { fileName }.trim(), bed) },
+                    enabled = fileOverride.isNotEmpty() || fileName.isNotEmpty(),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Text("Підтвердити")
+                    Text("Друкувати")
                 }
                 Spacer(Modifier.height(8.dp))
                 OutlinedButton(

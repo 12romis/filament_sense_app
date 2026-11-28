@@ -5,6 +5,8 @@ import android.content.SharedPreferences
 import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.filament.sense.domain.model.DeviceInfo
+import com.filament.sense.domain.model.DeviceSnapshot
 import com.filament.sense.domain.model.DeviceState
 import com.filament.sense.domain.repository.DeviceRepository
 import com.filament.sense.domain.repository.SpoolRepository
@@ -22,6 +24,8 @@ data class SettingsUiState(
     val deviceName: String = "",
     val deviceState: DeviceState = DeviceState.DISCONNECTED,
     val mac: String? = null,
+    val info: DeviceInfo? = null,
+    val snapshot: DeviceSnapshot? = null,
     val notificationsEnabled: Boolean = false,
     val snackbarMessage: String? = null,
 )
@@ -39,6 +43,8 @@ class SettingsViewModel @Inject constructor(
     val state: StateFlow<SettingsUiState> = _state.asStateFlow()
 
     init {
+        viewModelScope.launch { deviceRepo.info.collect { _state.value = _state.value.copy(info = it) } }
+        viewModelScope.launch { deviceRepo.snapshot.collect { _state.value = _state.value.copy(snapshot = it) } }
         viewModelScope.launch {
             combine(deviceRepo.deviceState, deviceRepo.deviceName) { deviceState, deviceName ->
                 deviceState to deviceName

@@ -127,6 +127,9 @@ class BleManager @Inject constructor(
     /** Set when a bond was just created in this connection: an immediate drop means rejection. */
     private var bondedThisSession = false
 
+    @Volatile private var bonding = false
+    override val isBonding: Boolean get() = bonding
+
     private val peripheralCallback = object : BluetoothPeripheralCallback() {
 
         override fun onServicesDiscovered(peripheral: BluetoothPeripheral) {
@@ -142,18 +145,21 @@ class BleManager @Inject constructor(
                 startSession(peripheral)
             } else {
                 Log.d(TAG, "not bonded yet, creating bond")
+                bonding = true
                 peripheral.createBond()
             }
         }
 
         override fun onBondingSucceeded(peripheral: BluetoothPeripheral) {
             Log.d(TAG, "bonding succeeded")
+            bonding = false
             bondedThisSession = true
             startSession(peripheral)
         }
 
         override fun onBondingFailed(peripheral: BluetoothPeripheral) {
             Log.w(TAG, "bonding failed")
+            bonding = false
             _linkIssue.value = LinkIssue.PAIRING_REQUIRED
             central.cancelConnection(peripheral)
         }
@@ -272,12 +278,12 @@ class BleManager @Inject constructor(
 
         override fun onDisconnectedPeripheral(peripheral: BluetoothPeripheral, status: HciStatus) {
             Log.d(TAG, "disconnected: $status")
-            // The device drops a freshly created bond outside its pairing window
-            // (AUTHENTICATION_FAILURE) or no longer knows our keys (PIN_OR_KEY_MISSING).
-            // Forget the phone-side bond so the next attempt pairs from scratch.
-            if (status == HciStatus.AUTHENTICATION_FAILURE || status == HciStatus.PIN_OR_KEY_MISSING ||
-                (bondedThisSession && _deviceState.value == DeviceState.CONNECTING)
-            ) {
+            bonding = false
+            // The device rejects a new pairing outside its pairing window (AUTHENTICATION_FAILURE)
+            // or no longer knows our keys (PIN_OR_KEY_MISSING): forget the phone-side bond so the
+            // next attempt pairs from scratch. Any other drop (timeout, range, reboot) keeps the
+            // bond: removing it there turned every ordinary reconnect into a new pairing.
+            if (status == HciStatus.AUTHENTICATION_FAILURE || status == HciStatus.PIN_OR_KEY_MISSING) {
                 _linkIssue.value = LinkIssue.PAIRING_REQUIRED
                 central.removeBond(peripheral.address)
             }

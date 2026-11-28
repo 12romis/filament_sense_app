@@ -43,6 +43,8 @@ interface DeviceConnector {
     val wasManualDisconnect: Boolean
     /** Pairing rejected / wrong firmware: retrying automatically would only spam pairing requests. */
     val linkIssue: StateFlow<LinkIssue>
+    /** A pairing is in progress: the system "Pair" dialog may be waiting for the user. */
+    val isBonding: Boolean get() = false
 
     fun connectByAddress(address: String)
     /** Drops the link or a pending attempt without marking it as the user's choice. */

@@ -25,6 +25,8 @@ data class ConnectionPolicy(
     val retryDelaysMs: List<Long> = listOf(1_000, 3_000),
     /** Short app switches keep the link; longer background drops it. */
     val backgroundGraceMs: Long = 30_000,
+    /** Extra time for the user to answer the system pairing dialog. */
+    val pairingTimeoutMs: Long = 60_000,
 )
 
 /**
@@ -128,8 +130,15 @@ class ConnectionManager(
                 }
                 _phase.value = ConnectionPhase.CONNECTING
                 connector.connectByAddress(mac)
-                val result = withTimeoutOrNull(policy.attemptTimeoutMs) {
+                val settled: suspend () -> DeviceState = {
                     connector.deviceState.first { it == DeviceState.CONNECTED || it == DeviceState.DISCONNECTED || it == DeviceState.SCANNING }
+                }
+                var result = withTimeoutOrNull(policy.attemptTimeoutMs) { settled() }
+                if (result == null && connector.isBonding) {
+                    // The system "Pair" dialog is waiting for the user: cancelling now aborted
+                    // the pairing every time someone took longer than the attempt timeout.
+                    Log.d(TAG, "attempt ${attempt + 1}: waiting for the user to confirm pairing")
+                    result = withTimeoutOrNull(policy.pairingTimeoutMs) { settled() }
                 }
                 when (result) {
                     DeviceState.CONNECTED -> return@launch  // onDeviceState sets CONNECTED

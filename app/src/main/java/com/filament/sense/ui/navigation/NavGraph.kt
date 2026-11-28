@@ -48,6 +48,13 @@ sealed class Screen(val route: String) {
  * на стартовий екран, стан вкладки (і її ViewModel) зберігається між перемиканнями.
  */
 fun NavController.navigateToTab(route: String) {
+    val start = graph.findStartDestination()
+    if (start.route == route) {
+        // The start tab owns screens opened from it (e.g. a spool from Home): restoring its saved
+        // state brought that screen back instead of Home. Going to the start tab means its root.
+        if (!popBackStack(start.id, inclusive = false)) navigate(route)
+        return
+    }
     navigate(route) {
         popUpTo(graph.findStartDestination().id) { saveState = true }
         launchSingleTop = true

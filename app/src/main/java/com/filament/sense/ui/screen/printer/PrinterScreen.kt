@@ -100,6 +100,7 @@ fun PrinterScreen(
     val filesList by viewModel.filesList.collectAsStateWithLifecycle()
     val activeSpool by viewModel.activeSpool.collectAsStateWithLifecycle()
     val message by viewModel.message.collectAsStateWithLifecycle()
+    val config by viewModel.config.collectAsStateWithLifecycle()
     val isConnected = deviceState == DeviceState.CONNECTED
     val snackbarHostState = remember { SnackbarHostState() }
 
@@ -558,9 +559,10 @@ fun PrinterScreen(
             fileName = status?.fileName ?: "",
             isPrinting = status?.gcodeState?.uppercase() == "RUNNING",
             filesList = filesList,
+            defaultBedCelsius = config?.reprintBedCelsius ?: 55,
             onOpen = { viewModel.requestFilesList() },
-            onConfirm = { fileOverride ->
-                viewModel.reprint(fileOverride)
+            onConfirm = { fileOverride, bed ->
+                viewModel.reprint(fileOverride, bed)
                 showReprintSheet = false
             },
             onDismiss = { showReprintSheet = false },
@@ -572,8 +574,9 @@ fun PrinterScreen(
         FilamentActionBottomSheet(
             isLoad = isLoadAction,
             isPrinting = status?.gcodeState?.uppercase() == "RUNNING",
-            onConfirm = {
-                if (isLoadAction) viewModel.loadFilament() else viewModel.unloadFilament()
+            defaultTempCelsius = config?.loadTempCelsius ?: 220,
+            onConfirm = { temp ->
+                if (isLoadAction) viewModel.loadFilament(temp) else viewModel.unloadFilament()
                 filamentSheetAction = null
             },
             onDismiss = { filamentSheetAction = null },
@@ -937,12 +940,16 @@ private fun ReprintBottomSheet(
     fileName: String,
     isPrinting: Boolean,
     filesList: List<String>,
+    defaultBedCelsius: Int,
     onOpen: () -> Unit,
-    onConfirm: (String) -> Unit,
+    onConfirm: (file: String, bedCelsius: Int?) -> Unit,
     onDismiss: () -> Unit,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var fileOverride by remember { mutableStateOf("") }
+    var bedText by remember(defaultBedCelsius) { mutableStateOf(defaultBedCelsius.toString()) }
+    val bed = bedText.toIntOrNull()
+    val bedValid = bed != null && bed in 0..110
     var dropdownExpanded by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) { onOpen() }
@@ -1033,10 +1040,18 @@ private fun ReprintBottomSheet(
                     Spacer(Modifier.height(6.dp))
                 }
                 Text(
-                    text = "Стіл буде поступово прогрітий до 55°C перед початком друку.",
+                    text = "Перед друком стіл поступово прогріється до вказаної температури.",
                     style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center,
+                )
+                Spacer(Modifier.height(12.dp))
+                TemperatureField(
+                    value = bedText,
+                    onValueChange = { bedText = it },
+                    label = "Температура столу, °C",
+                    isError = !bedValid,
+                    supporting = "0…110 °C; за замовчуванням — з налаштувань пристрою",
                 )
                 Spacer(Modifier.height(16.dp))
                 ExposedDropdownMenuBox(
@@ -1082,7 +1097,8 @@ private fun ReprintBottomSheet(
                 }
                 Spacer(Modifier.height(16.dp))
                 Button(
-                    onClick = { onConfirm(fileOverride.trim()) },
+                    onClick = { onConfirm(fileOverride.trim(), bed) },
+                    enabled = bedValid,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Text("Підтвердити")
@@ -1104,10 +1120,14 @@ private fun ReprintBottomSheet(
 private fun FilamentActionBottomSheet(
     isLoad: Boolean,
     isPrinting: Boolean,
-    onConfirm: () -> Unit,
+    defaultTempCelsius: Int,
+    onConfirm: (tempCelsius: Int?) -> Unit,
     onDismiss: () -> Unit,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var tempText by remember(defaultTempCelsius) { mutableStateOf(defaultTempCelsius.toString()) }
+    val temp = tempText.toIntOrNull()
+    val tempValid = !isLoad || (temp != null && temp in 150..300)
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -1173,16 +1193,27 @@ private fun FilamentActionBottomSheet(
                 Spacer(Modifier.height(12.dp))
                 Text(
                     text = if (isLoad)
-                        "Екструдер нагріється до 250°C і почне заряджання прутка. Переконайтесь, що філамент заведений у трубку подачі."
+                        "Екструдер нагріється до вказаної температури і почне заряджання прутка. Переконайтесь, що філамент заведений у трубку подачі."
                     else
                         "Екструдер нагріється і вивантажить поточний пруток філаменту. Будьте готові вийняти пруток біля подавача.",
                     style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center,
                 )
+                if (isLoad) {
+                    Spacer(Modifier.height(12.dp))
+                    TemperatureField(
+                        value = tempText,
+                        onValueChange = { tempText = it },
+                        label = "Температура сопла, °C",
+                        isError = !tempValid,
+                        supporting = "150…300 °C",
+                    )
+                }
                 Spacer(Modifier.height(20.dp))
                 Button(
-                    onClick = onConfirm,
+                    onClick = { onConfirm(if (isLoad) temp else null) },
+                    enabled = tempValid,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Text("Підтвердити")
@@ -1210,4 +1241,26 @@ private fun formatRemainingTime(minutes: Int): String {
         h > 0 -> "${h} год"
         else -> "${m} хв"
     }
+}
+
+@Composable
+private fun TemperatureField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    label: String,
+    isError: Boolean,
+    supporting: String,
+) {
+    OutlinedTextField(
+        value = value,
+        onValueChange = { v -> onValueChange(v.filter(Char::isDigit).take(3)) },
+        label = { Text(label) },
+        isError = isError,
+        supportingText = { Text(supporting) },
+        singleLine = true,
+        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+            keyboardType = androidx.compose.ui.text.input.KeyboardType.Number,
+        ),
+        modifier = Modifier.fillMaxWidth(),
+    )
 }

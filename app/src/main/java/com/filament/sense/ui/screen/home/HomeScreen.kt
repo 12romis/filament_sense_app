@@ -61,6 +61,7 @@ import com.filament.sense.ui.theme.PrimaryContainer
 import com.filament.sense.ui.theme.StatusConnected
 import com.filament.sense.ui.theme.StatusConnectedBg
 import com.filament.sense.ui.util.formatWeight
+import com.filament.sense.ui.util.remainingText
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -162,7 +163,9 @@ fun HomeScreen(
                 state.envData?.let { env ->
                     EnvDataCard(
                         envData = env,
-                        modifier = Modifier.padding(horizontal = 16.dp),
+                        modifier = Modifier
+                            .padding(horizontal = 16.dp)
+                            .clickable { navController.navigate(Screen.Environment.route) },
                     )
                     Spacer(modifier = Modifier.height(12.dp))
                 }
@@ -543,7 +546,7 @@ private fun ActiveSpoolCard(
         Spacer(modifier = Modifier.height(8.dp))
         HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.3f))
         Spacer(modifier = Modifier.height(8.dp))
-        DataRow(icon = "⚖️", label = "Залишок", value = "${spool.remainingGrams.toInt().formatWeight()} г", fontSize = 14)
+        DataRow(icon = "⚖️", label = "Залишок", value = spool.remainingText(), fontSize = 14)
         Spacer(modifier = Modifier.height(10.dp))
         DataRow(icon = "📦", label = "Вага брутто", value = "${spool.grossWeightGrams.toInt().formatWeight()} г", fontSize = 14)
         Spacer(modifier = Modifier.height(10.dp))

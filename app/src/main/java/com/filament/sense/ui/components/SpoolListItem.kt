@@ -28,6 +28,7 @@ import com.filament.sense.domain.model.SpoolSlot
 import com.filament.sense.ui.theme.PrimaryContainer
 import com.filament.sense.ui.theme.StatusConnected
 import com.filament.sense.ui.util.formatWeight
+import com.filament.sense.ui.util.remainingText
 
 /**
  * Рядок котушки у списку. Figma node 18:43+.
@@ -45,7 +46,7 @@ fun SpoolListItem(
 ) {
     val isActive = spool.isActive
     val remainingText = if (spool.hasFilament) {
-        "${spool.remainingGrams.toInt().formatWeight()} г залишилось"
+        "${spool.remainingText()} залишилось"
     } else {
         "Порожня"
     }

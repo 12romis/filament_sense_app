@@ -26,9 +26,16 @@ val MIGRATION_3_4 = object : Migration(3, 4) {
     }
 }
 
+/** v5: net filament at registration for a partly used spool (sent to the device instead of the label). */
+val MIGRATION_4_5 = object : Migration(4, 5) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE spools ADD COLUMN startNetGrams INTEGER DEFAULT NULL")
+    }
+}
+
 @Database(
     entities = [SpoolEntity::class, MeasurementEntity::class],
-    version = 4,
+    version = 5,
     exportSchema = false,
 )
 abstract class AppDatabase : RoomDatabase() {

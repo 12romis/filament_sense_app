@@ -63,6 +63,7 @@ import com.filament.sense.ui.components.EnvHistoryChart
 import com.filament.sense.ui.components.ThresholdBar
 import com.filament.sense.ui.components.WeightHistoryChart
 import com.filament.sense.ui.util.formatWeight
+import com.filament.sense.ui.util.remainingText
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -190,7 +191,7 @@ fun SpoolDetailScreen(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Text(
-                    text = "${spool.remainingGrams.toInt().formatWeight()} г",
+                    text = spool.remainingText(),
                     style = MaterialTheme.typography.titleLarge.copy(
                         fontWeight = FontWeight.Bold,
                         fontSize = 30.sp,
@@ -308,10 +309,10 @@ fun SpoolDetailScreen(
                     // onEdit = { } — тимчасово вимкнено
                 )
                 Spacer(modifier = Modifier.height(10.dp))
-                DataRow(
-                    icon = "💀", label = ThresholdType.EMPTY.label,
-                    value = "${state.thresholdEmpty.formatWeight()} г", fontSize = 14,
-                    // onEdit = { } — тимчасово вимкнено
+                Text(
+                    text = "Пороги задаються в налаштуваннях пристрою. Кінець котушки визначає датчик філаменту принтера.",
+                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
 

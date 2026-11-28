@@ -50,6 +50,8 @@ fun SpoolEditScreen(
         onColorChange = viewModel::onColorChange,
         onNominalWeightChange = viewModel::onNominalWeightChange,
         onCoreWeightChange = viewModel::onCoreWeightChange,
+        onPartlyUsedChange = viewModel::onPartlyUsedChange,
+        onStartNetChange = viewModel::onStartNetChange,
         onSave = { viewModel.save() },
         onBack = { navController.popBackStack() },
         onDelete = {

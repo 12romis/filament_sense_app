@@ -49,7 +49,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -73,7 +72,6 @@ fun SettingsScreen(
     val state by viewModel.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
-    val focusManager = LocalFocusManager.current
 
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -245,45 +243,23 @@ fun SettingsScreen(
 
             Spacer(modifier = Modifier.height(12.dp))
 
-            // ── Картка MQTT Bambu ────────────────────────────────────────
-            SettingsCard(title = "MQTT Bambu") {
-                Text(
-                    text = "IP принтера Bambu P1S",
-                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Spacer(modifier = Modifier.height(8.dp))
-                OutlinedTextField(
-                    value = state.draftMqttHost,
-                    onValueChange = viewModel::onMqttHostDraftChange,
+            // ── Пристрій: конфіг і калібрування ──────────────────────────
+            SettingsCard(title = "Налаштування FilamentSense") {
+                NavRow(
+                    title = "Налаштування пристрою",
+                    subtitle = "Wi-Fi, Telegram, принтер, пороги, нагрів",
                     enabled = isConnected,
-                    placeholder = { Text("192.168.1.100") },
-                    modifier = Modifier.fillMaxWidth(),
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = MaterialTheme.colorScheme.primary,
-                        unfocusedBorderColor = MaterialTheme.colorScheme.surfaceVariant,
-                    ),
+                    onClick = { navController.navigate(Screen.DeviceSettings.route) },
                 )
-                Spacer(modifier = Modifier.height(8.dp))
-                Button(
-                    onClick = {
-                        focusManager.clearFocus()
-                        viewModel.saveMqttHost()
-                    },
-                    enabled = isConnected && state.isMqttHostDirty,
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.primary,
-                        contentColor = MaterialTheme.colorScheme.onPrimary,
-                    ),
-                ) {
-                    Text("Зберегти")
-                }
+                Spacer(modifier = Modifier.height(12.dp))
+                NavRow(
+                    title = "Калібрування ваг",
+                    subtitle = "Нуль порожньої платформи і відома вага",
+                    enabled = isConnected,
+                    onClick = { navController.navigate(Screen.Calibration.route) },
+                )
                 if (!isConnected) {
-                    Spacer(modifier = Modifier.height(4.dp))
+                    Spacer(modifier = Modifier.height(8.dp))
                     Text(
                         text = "Доступно при підключеному пристрої",
                         style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp),
@@ -405,6 +381,34 @@ fun SettingsScreen(
                     Text("Скасувати")
                 }
             },
+        )
+    }
+}
+
+@Composable
+private fun NavRow(title: String, subtitle: String, enabled: Boolean, onClick: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(enabled = enabled, onClick = onClick),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodyMedium.copy(fontSize = 15.sp),
+                color = if (enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.outline,
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Text(
+            text = "›",
+            style = MaterialTheme.typography.titleMedium.copy(fontSize = 20.sp),
+            color = if (enabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
         )
     }
 }

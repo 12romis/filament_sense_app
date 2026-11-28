@@ -3,6 +3,7 @@ package com.filament.sense.data.repository
 import com.filament.sense.data.ble.BleDataParser
 import com.filament.sense.data.ble.BleManager
 import com.filament.sense.data.ble.BleResult
+import com.filament.sense.domain.model.CalibrationInfo
 import com.filament.sense.domain.model.CommandOutcome
 import com.filament.sense.domain.model.ConfigData
 import com.filament.sense.domain.model.DeviceEvent
@@ -68,20 +69,43 @@ class DeviceRepositoryImpl @Inject constructor(
         (bleManager.command("get_config") as? BleResult.Ok)?.let { _config.value = BleDataParser.parseConfig(it.res) }
     }
 
-    private suspend fun setConfig(patch: JSONObject, successMessage: String): CommandOutcome {
-        val outcome = bleManager.command("set_config", JSONObject().put("patch", patch)).toOutcome(successMessage)
-        if (outcome.isSuccess) refreshConfig()
-        return outcome
+    override suspend fun updateConfig(changes: Map<String, Any>, successMessage: String): CommandOutcome {
+        if (changes.isEmpty()) return CommandOutcome.Success("Змін немає")
+        val patch = BleDataParser.buildPatch(changes)
+        val r = bleManager.command("set_config", JSONObject().put("patch", patch))
+        if (r is BleResult.Ok) refreshConfig()
+        val restarted = (r as? BleResult.Ok)?.res?.optJSONArray("restart")
+            ?.let { arr -> (0 until arr.length()).map { arr.optString(it) } }.orEmpty()
+        val suffix = if (restarted.isEmpty()) "" else " (перезапущено: ${restarted.joinToString()})"
+        return r.toOutcome(successMessage + suffix)
     }
 
     override suspend fun setMqttHost(host: String): CommandOutcome =
-        setConfig(JSONObject().put("bambu", JSONObject().put("host", host)), "Адресу принтера збережено")
+        updateConfig(mapOf("bambu.host" to host), "Адресу принтера збережено")
 
     override suspend fun setAlertThresholds(warnGrams: Int, critGrams: Int): CommandOutcome =
-        setConfig(
-            JSONObject().put("alerts", JSONObject().put("warn", warnGrams).put("crit", critGrams)),
-            "Пороги збережено на пристрої",
-        )
+        updateConfig(mapOf("alerts.warn" to warnGrams, "alerts.crit" to critGrams), "Пороги збережено на пристрої")
+
+    override suspend fun calibrationInfo(): CalibrationInfo? =
+        (bleManager.command("calib_get") as? BleResult.Ok)?.let { BleDataParser.parseCalibration(it.res) }
+
+    override suspend fun calibrateZero(): CommandOutcome =
+        bleManager.command("calib_zero", timeoutMs = 20_000).toOutcome("Нуль збережено")
+
+    override suspend fun calibrateKnown(grams: Float): CommandOutcome {
+        val r = bleManager.command("calib_known", JSONObject().put("grams", grams.toDouble()), 20_000)
+        val check = (r as? BleResult.Ok)?.res?.optDouble("check_g") ?: 0.0
+        return r.toOutcome("Калібрування збережено: ваги показують %.1f г".format(check))
+    }
+
+    override suspend fun setCalibrationStream(on: Boolean): CommandOutcome =
+        bleManager.command("calib_stream", JSONObject().put("on", on)).toOutcome("")
+
+    override suspend fun factoryReset(scope: String): CommandOutcome {
+        val r = bleManager.command("factory_reset", JSONObject().put("scope", scope))
+        if (r is BleResult.Ok && scope != "all") refreshConfig()
+        return r.toOutcome(if (scope == "all") "Пристрій скинуто і перезавантажується" else "Скинуто: $scope")
+    }
 
     override suspend fun sendManualReport(): CommandOutcome =
         when (val r = bleManager.command("manual_report")) {

@@ -89,9 +89,9 @@ fun SpoolFormScreen(
     onColorChange: (Int) -> Unit,
     onNominalWeightChange: (Int) -> Unit,
     onCoreWeightChange: (Int?) -> Unit,
+    onPartlyUsedChange: (Boolean) -> Unit,
+    onStartNetChange: (Int?) -> Unit,
     onSave: () -> Unit,
-    /** null — прапорця реєстрації немає (екран редагування). */
-    onRegisterOnDeviceChange: ((Boolean) -> Unit)? = null,
     onBack: () -> Unit,
     onDelete: (() -> Unit)? = null,
     snackbarHostState: SnackbarHostState? = null,
@@ -260,54 +260,69 @@ fun SpoolFormScreen(
 
             Spacer(modifier = Modifier.height(12.dp))
 
-            // Empty spool (core) weight — optional (ADR 0005)
-            OutlinedTextField(
-                value = state.coreWeightGrams?.toString() ?: "",
-                onValueChange = { v -> onCoreWeightChange(v.filter(Char::isDigit).toIntOrNull()?.takeIf { it > 0 }) },
-                label = { Text("Вага порожньої котушки (г)") },
-                placeholder = { Text("Невідома") },
+            // Partly used spool: the estimate replaces the label as the starting net weight.
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp),
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = MaterialTheme.colorScheme.primary,
-                    unfocusedBorderColor = MaterialTheme.colorScheme.surfaceVariant,
-                    focusedLabelColor = MaterialTheme.colorScheme.primary,
-                ),
-                singleLine = true,
-            )
-            Text(
-                text = "Необов'язково. Якщо вага відома (етикетка, рефіл) — залишок рахується точніше; " +
-                    "інакше — від номіналу.",
-                style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-            )
+                    .padding(horizontal = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Checkbox(checked = state.isPartlyUsed, onCheckedChange = onPartlyUsedChange)
+                Text(
+                    text = "Котушка вже почата",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+            }
 
-            if (onRegisterOnDeviceChange != null) {
-                Spacer(modifier = Modifier.height(12.dp))
-                Row(
+            if (state.isPartlyUsed) {
+                OutlinedTextField(
+                    value = state.startNetGrams?.toString() ?: "",
+                    onValueChange = { v -> onStartNetChange(v.filter(Char::isDigit).toIntOrNull()?.takeIf { it > 0 }) },
+                    label = { Text("Приблизний залишок філаменту (г)") },
+                    isError = state.startNetGrams == null,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Checkbox(
-                        checked = state.registerOnDevice && state.deviceConnected,
-                        onCheckedChange = onRegisterOnDeviceChange,
-                        enabled = state.deviceConnected,
-                    )
-                    Text(
-                        text = if (state.deviceConnected) {
-                            "Котушка вже стоїть на вагах — зважити і зробити активною"
-                        } else {
-                            "Немає підключення: котушку буде лише збережено, активувати можна пізніше"
-                        },
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-                }
+                        .padding(horizontal = 16.dp),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = MaterialTheme.colorScheme.primary,
+                        unfocusedBorderColor = MaterialTheme.colorScheme.surfaceVariant,
+                        focusedLabelColor = MaterialTheme.colorScheme.primary,
+                    ),
+                    singleLine = true,
+                )
+                Text(
+                    text = "Від цієї оцінки пристрій рахуватиме витрату. Номінал лишається для відображення.",
+                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                )
+            } else {
+                // Empty spool (core) weight — optional (ADR 0005)
+                OutlinedTextField(
+                    value = state.coreWeightGrams?.toString() ?: "",
+                    onValueChange = { v -> onCoreWeightChange(v.filter(Char::isDigit).toIntOrNull()?.takeIf { it > 0 }) },
+                    label = { Text("Вага порожньої котушки (г)") },
+                    placeholder = { Text("Невідома") },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = MaterialTheme.colorScheme.primary,
+                        unfocusedBorderColor = MaterialTheme.colorScheme.surfaceVariant,
+                        focusedLabelColor = MaterialTheme.colorScheme.primary,
+                    ),
+                    singleLine = true,
+                )
+                Text(
+                    text = "Необов'язково. Якщо вага відома (етикетка, рефіл) — залишок рахується точніше; " +
+                        "інакше — від номіналу.",
+                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                )
             }
 
             Spacer(modifier = Modifier.height(16.dp))
@@ -324,7 +339,7 @@ fun SpoolFormScreen(
 
             Button(
                 onClick = onSave,
-                enabled = !state.isSaving,
+                enabled = !state.isSaving && (!state.isPartlyUsed || state.startNetGrams != null),
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(48.dp)

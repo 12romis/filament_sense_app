@@ -24,11 +24,17 @@ data class SpoolSlot(
     val syncTimestamp: Long? = null,
     /** Вага порожньої котушки, якщо відома; null — залишок рахується від номіналу. */
     val coreWeightGrams: Int? = null,
+    /** Оцінка залишку на момент реєстрації для вже початої котушки; null — повна. */
+    val startNetGrams: Int? = null,
     /** ± похибка залишку від пристрою (етикетка проти реальної ваги), 0 — невідомо. */
     val remainingToleranceGrams: Int = 0,
     /** Стан котушки на пристрої; null — котушка не прив'язана до пристрою або немає зв'язку. */
     val deviceState: DeviceSpoolState? = null,
 ) {
+    /** Near the end the label inaccuracy matters: show "≈ 60 г (±30)". */
+    val remainingIsApproximate: Boolean
+        get() = remainingToleranceGrams > 0 && remainingGrams < 100f
+
     val remainingPercent: Float
         get() = if (nominalWeightGrams > 0) {
             (remainingGrams / nominalWeightGrams).coerceIn(0f, 1f)

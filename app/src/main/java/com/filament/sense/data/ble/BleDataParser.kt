@@ -1,6 +1,7 @@
 package com.filament.sense.data.ble
 
 import com.filament.sense.data.ble.protocol.DeviceMessage
+import com.filament.sense.domain.model.CalibrationInfo
 import com.filament.sense.domain.model.ConfigData
 import com.filament.sense.domain.model.DeviceEvent
 import com.filament.sense.domain.model.DeviceInfo
@@ -48,22 +49,57 @@ object BleDataParser {
 
     /** get_config res (contract v2 §8). */
     fun parseConfig(res: JSONObject): ConfigData {
-        val alerts = res.optJSONObject("alerts") ?: JSONObject()
-        val printer = res.optJSONObject("printer") ?: JSONObject()
-        val bambu = res.optJSONObject("bambu") ?: JSONObject()
         val wifi = res.optJSONObject("wifi") ?: JSONObject()
         val telegram = res.optJSONObject("telegram") ?: JSONObject()
+        val bambu = res.optJSONObject("bambu") ?: JSONObject()
+        val alerts = res.optJSONObject("alerts") ?: JSONObject()
+        val printer = res.optJSONObject("printer") ?: JSONObject()
+        val ble = res.optJSONObject("ble") ?: JSONObject()
+        val d = ConfigData()
         return ConfigData(
-            mqttHost = bambu.optString("host", ""),
-            warnGrams = alerts.optDouble("warn", 300.0).toInt(),
-            critGrams = alerts.optDouble("crit", 100.0).toInt(),
-            reprintBedCelsius = printer.optInt("reprint_bed_c", 55),
-            loadTempCelsius = printer.optInt("load_temp_c", 220),
             wifiSsid = wifi.optString("ssid", ""),
+            wifiHasPassword = wifi.optBoolean("has_pass", false),
+            timezone = res.optString("tz", ""),
             telegramEnabled = telegram.optBoolean("enabled", false),
+            telegramHasToken = telegram.optBoolean("has_token", false),
+            telegramChat = telegram.optString("chat", ""),
             bambuEnabled = bambu.optBoolean("enabled", false),
+            mqttHost = bambu.optString("host", ""),
+            bambuSerial = bambu.optString("serial", ""),
+            bambuHasCode = bambu.optBoolean("has_code", false),
+            warnGrams = alerts.optDouble("warn", d.warnGrams.toDouble()).toInt(),
+            critGrams = alerts.optDouble("crit", d.critGrams.toDouble()).toInt(),
+            humWarnPct = alerts.optDouble("hum_warn", d.humWarnPct.toDouble()).toInt(),
+            humCritPct = alerts.optDouble("hum_crit", d.humCritPct.toDouble()).toInt(),
+            bedStepCelsius = printer.optInt("bed_step_c", d.bedStepCelsius),
+            bedStepSeconds = printer.optInt("bed_step_s", d.bedStepSeconds),
+            reprintBedCelsius = printer.optInt("reprint_bed_c", d.reprintBedCelsius),
+            loadTempCelsius = printer.optInt("load_temp_c", d.loadTempCelsius),
+            bleName = ble.optString("name", d.bleName),
         )
     }
+
+    /** Dotted keys ("alerts.warn") → nested set_config patch ({"alerts":{"warn":…}}). */
+    fun buildPatch(changes: Map<String, Any>): JSONObject {
+        val patch = JSONObject()
+        changes.forEach { (key, value) ->
+            val dot = key.indexOf('.')
+            if (dot < 0) {
+                patch.put(key, value)
+            } else {
+                val section = key.substring(0, dot)
+                val obj = patch.optJSONObject(section) ?: JSONObject().also { patch.put(section, it) }
+                obj.put(key.substring(dot + 1), value)
+            }
+        }
+        return patch
+    }
+
+    fun parseCalibration(res: JSONObject) = CalibrationInfo(
+        offset = res.optLong("offset"),
+        unitsPerGram = res.optDouble("upg", 0.0),
+        calibrated = res.optBoolean("calibrated", false),
+    )
 
     fun parseInfo(res: JSONObject) = DeviceInfo(
         firmware = res.optString("fw"),
@@ -90,6 +126,7 @@ object BleDataParser {
             "config_changed" -> DeviceEvent.ConfigChanged(
                 b.optJSONArray("keys")?.let { arr -> (0 until arr.length()).map { arr.optString(it) } } ?: emptyList()
             )
+            "calib_raw" -> DeviceEvent.CalibRaw(b.optLong("raw"), f("g"), b.optBoolean("stable"))
             else -> DeviceEvent.Other(event.name)
         }
     }

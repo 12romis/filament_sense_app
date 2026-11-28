@@ -10,5 +10,7 @@ sealed interface DeviceEvent {
     data class Humidity(val level: String, val humidity: Float) : DeviceEvent
     data class Print(val type: String, val file: String, val reason: String) : DeviceEvent
     data class ConfigChanged(val keys: List<String>) : DeviceEvent
+    /** calib_stream sample, 5 Hz. */
+    data class CalibRaw(val raw: Long, val grams: Float, val stable: Boolean) : DeviceEvent
     data class Other(val name: String) : DeviceEvent
 }

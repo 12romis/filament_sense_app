@@ -8,6 +8,8 @@ import com.filament.sense.domain.model.SpoolSlot
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 
+data class CreatedSpool(val id: Int, val outcome: CommandOutcome)
+
 interface SpoolRepository {
     /** Room is the catalogue; live device data overlays the spool the device tracks. */
     val spools: Flow<List<SpoolSlot>>
@@ -30,10 +32,20 @@ interface SpoolRepository {
         colorArgb: Int,
         nominalWeight: Int,
         coreWeight: Int?,
+        startNet: Int?,
         registerOnDevice: Boolean,
+    ): CreatedSpool
+    suspend fun updateSpoolConfig(
+        id: Int,
+        name: String,
+        colorArgb: Int,
+        nominalWeight: Int,
+        coreWeight: Int?,
+        startNet: Int?,
     ): CommandOutcome
-    suspend fun updateSpoolConfig(id: Int, name: String, colorArgb: Int, nominalWeight: Int, coreWeight: Int?): CommandOutcome
     suspend fun deleteSpool(id: Int): CommandOutcome
+    /** Spool is used up: the device stops tracking it, the app keeps it as an inactive record. */
+    suspend fun archiveSpool(id: Int): CommandOutcome
     suspend fun setThresholds(warning: Int, critical: Int, empty: Int): CommandOutcome
     suspend fun sendManualReport(): CommandOutcome
 

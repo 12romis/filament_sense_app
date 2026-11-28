@@ -1,13 +1,27 @@
 package com.filament.sense.domain.model
 
-/** Device settings the app shows today (subset of contract v2 §8; A3 adds the rest). */
+/** Device settings (get_config, contract v2 §8). Secrets are never returned — only has* flags. */
 data class ConfigData(
-    val mqttHost: String,
-    val warnGrams: Int,
-    val critGrams: Int,
-    val reprintBedCelsius: Int,
-    val loadTempCelsius: Int,
-    val wifiSsid: String,
-    val telegramEnabled: Boolean,
-    val bambuEnabled: Boolean,
+    val wifiSsid: String = "",
+    val wifiHasPassword: Boolean = false,
+    val timezone: String = "",
+    val telegramEnabled: Boolean = false,
+    val telegramHasToken: Boolean = false,
+    val telegramChat: String = "",
+    val bambuEnabled: Boolean = false,
+    val mqttHost: String = "",
+    val bambuSerial: String = "",
+    val bambuHasCode: Boolean = false,
+    val warnGrams: Int = 300,
+    val critGrams: Int = 100,
+    val humWarnPct: Int = 40,
+    val humCritPct: Int = 50,
+    val bedStepCelsius: Int = 9,
+    val bedStepSeconds: Int = 15,
+    val reprintBedCelsius: Int = 55,
+    val loadTempCelsius: Int = 220,
+    val bleName: String = "FilamentSense",
 )
+
+/** calib_get. */
+data class CalibrationInfo(val offset: Long, val unitsPerGram: Double, val calibrated: Boolean)

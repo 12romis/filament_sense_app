@@ -24,6 +24,7 @@ import com.filament.sense.domain.model.DeviceState
 import com.filament.sense.domain.model.EnvData
 import com.filament.sense.domain.model.Measurement
 import com.filament.sense.domain.model.SpoolSlot
+import com.filament.sense.domain.repository.CreatedSpool
 import com.filament.sense.domain.repository.DeviceRepository
 import com.filament.sense.domain.repository.SpoolRepository
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -210,8 +211,8 @@ class SpoolRepositoryImpl @Inject constructor(
     private fun spoolArgs(entity: SpoolEntity): JSONObject = JSONObject()
         .put("spool_id", entity.id)
         .put("name", CommandJson.utf8Prefix(entity.name))
-        .put("nominal", entity.nominalWeightGrams)
-        .apply { entity.coreWeightGrams?.let { put("core", it) } }
+        .put("nominal", entity.startNetGrams ?: entity.nominalWeightGrams)
+        .apply { if (entity.startNetGrams == null) entity.coreWeightGrams?.let { put("core", it) } }
 
     private fun activateArgs(entity: SpoolEntity, baseline: Float, baselineTsMs: Long?): JSONObject =
         spoolArgs(entity)
@@ -229,12 +230,14 @@ class SpoolRepositoryImpl @Inject constructor(
                     spoolDao.setOnlyActive(entity.id)
                 }
                 val implied = r.res.optDouble("implied_core", 0.0).toInt()
-                if (r.res.optBoolean("plausible", true)) {
+                // A partly used spool has no meaningful implied core.
+                if (r.res.optBoolean("plausible", true) || entity.startNetGrams != null) {
                     CommandOutcome.Success("Котушку зареєстровано: ${gross.toInt()} г на вагах")
                 } else {
                     CommandOutcome.Success(
-                        "Зареєстровано, але схоже на помилку: вага котушки виходить $implied г. " +
-                            "Перевір номінал, чи котушка повністю на платформі і калібрування ваг"
+                        "Зареєстровано, але схоже на помилку: вага порожньої котушки виходить $implied г. " +
+                            "Перевір номінал, чи котушка повністю на платформі і калібрування ваг",
+                        needsReview = true,
                     )
                 }
             }
@@ -247,8 +250,9 @@ class SpoolRepositoryImpl @Inject constructor(
         colorArgb: Int,
         nominalWeight: Int,
         coreWeight: Int?,
+        startNet: Int?,
         registerOnDevice: Boolean,
-    ): CommandOutcome {
+    ): CreatedSpool {
         val id = spoolDao.insert(
             SpoolEntity(
                 id = 0,
@@ -256,15 +260,20 @@ class SpoolRepositoryImpl @Inject constructor(
                 colorArgb = colorArgb,
                 nominalWeightGrams = nominalWeight,
                 coreWeightGrams = coreWeight,
+                startNetGrams = startNet,
                 startDate = System.currentTimeMillis(),
             )
         ).toInt()
         autoBackupSpools()
-        if (!registerOnDevice) return CommandOutcome.Success("Котушку збережено")
-        val entity = spoolDao.getById(id) ?: return CommandOutcome.Failure("internal", "Котушку не знайдено")
+        if (!registerOnDevice) return CreatedSpool(id, CommandOutcome.Success("Котушку збережено"))
+        val entity = spoolDao.getById(id)
+            ?: return CreatedSpool(id, CommandOutcome.Failure("internal", "Котушку не знайдено"))
         val outcome = registerSpool(entity)
-        return if (outcome.isSuccess) outcome
-        else CommandOutcome.Failure("not_registered", "Котушку збережено, але не зареєстровано: ${outcome.text}")
+        return CreatedSpool(
+            id,
+            if (outcome.isSuccess) outcome
+            else CommandOutcome.Failure("not_registered", "Котушку збережено, але не зареєстровано: ${outcome.text}"),
+        )
     }
 
     override suspend fun setActiveSpool(id: Int): CommandOutcome {
@@ -289,6 +298,7 @@ class SpoolRepositoryImpl @Inject constructor(
         colorArgb: Int,
         nominalWeight: Int,
         coreWeight: Int?,
+        startNet: Int?,
     ): CommandOutcome {
         val existing = spoolDao.getById(id) ?: return CommandOutcome.Failure("internal", "Котушку не знайдено")
         spoolDao.upsert(
@@ -297,6 +307,7 @@ class SpoolRepositoryImpl @Inject constructor(
                 colorArgb = colorArgb,
                 nominalWeightGrams = nominalWeight,
                 coreWeightGrams = coreWeight,
+                startNetGrams = startNet,
             )
         )
         autoBackupSpools()
@@ -306,8 +317,8 @@ class SpoolRepositoryImpl @Inject constructor(
         val args = JSONObject()
             .put("spool_id", id)
             .put("name", CommandJson.utf8Prefix(name))
-            .put("nominal", nominalWeight)
-            .put("core", coreWeight ?: 0)  // 0 clears a known core on the device
+            .put("nominal", startNet ?: nominalWeight)
+            .put("core", if (startNet == null) coreWeight ?: 0 else 0)  // 0 clears a known core on the device
         return bleManager.command("update_spool", args).toOutcome("Котушку збережено і оновлено на пристрої")
     }
 
@@ -319,6 +330,15 @@ class SpoolRepositoryImpl @Inject constructor(
         spoolDao.deleteById(id)
         autoBackupSpools()
         return CommandOutcome.Success("Котушку видалено")
+    }
+
+    override suspend fun archiveSpool(id: Int): CommandOutcome {
+        if (bleManager.snapshot.value?.spoolId == id.toLong()) {
+            val r = bleManager.command("archive_spool", JSONObject().put("spool_id", id))
+            if (r is BleResult.Error) return r.toOutcome("")
+        }
+        spoolDao.setOnlyActive(-1)
+        return CommandOutcome.Success("Котушку архівовано")
     }
 
     override suspend fun setThresholds(warning: Int, critical: Int, empty: Int): CommandOutcome {
@@ -356,6 +376,7 @@ class SpoolRepositoryImpl @Inject constructor(
                     put("syncTimestamp", e.syncTimestamp ?: JSONObject.NULL)
                     put("baselineTimestamp", e.baselineTimestamp ?: JSONObject.NULL)
                     put("coreWeightGrams", e.coreWeightGrams ?: JSONObject.NULL)
+                    put("startNetGrams", e.startNetGrams ?: JSONObject.NULL)
                 }
             )
         }
@@ -392,6 +413,8 @@ class SpoolRepositoryImpl @Inject constructor(
                 baselineTimestamp = if (o.isNull("baselineTimestamp")) null else o.optLong("baselineTimestamp"),
                 coreWeightGrams = if (!o.has("coreWeightGrams") || o.isNull("coreWeightGrams")) null
                                   else o.optInt("coreWeightGrams"),
+                startNetGrams = if (!o.has("startNetGrams") || o.isNull("startNetGrams")) null
+                                else o.optInt("startNetGrams"),
             )
         }
 
@@ -504,6 +527,7 @@ class SpoolRepositoryImpl @Inject constructor(
         syncTimestamp = syncTimestamp,
         baselineTimestamp = baselineTimestamp,
         coreWeightGrams = coreWeightGrams,
+        startNetGrams = startNetGrams,
     )
 
     private fun MeasurementEntity.toDomain() = Measurement(

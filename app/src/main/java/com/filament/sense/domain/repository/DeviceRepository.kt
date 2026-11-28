@@ -1,5 +1,6 @@
 package com.filament.sense.domain.repository
 
+import com.filament.sense.domain.model.CalibrationInfo
 import com.filament.sense.domain.model.CommandOutcome
 import com.filament.sense.domain.model.ConfigData
 import com.filament.sense.domain.model.DeviceEvent
@@ -35,7 +36,22 @@ interface DeviceRepository {
     fun cancelConnection()
 
     suspend fun refreshConfig()
+    /**
+     * Applies dotted-key changes ("wifi.ssid" → "home", "alerts.warn" → 250) in one set_config.
+     * Secrets ("wifi.pass", "telegram.token", "bambu.code") are write-only.
+     */
+    suspend fun updateConfig(changes: Map<String, Any>, successMessage: String = "Налаштування збережено"): CommandOutcome
     suspend fun setMqttHost(host: String): CommandOutcome
     suspend fun setAlertThresholds(warnGrams: Int, critGrams: Int): CommandOutcome
     suspend fun sendManualReport(): CommandOutcome
+
+    suspend fun calibrationInfo(): CalibrationInfo?
+    /** Empty platform → zero offset. */
+    suspend fun calibrateZero(): CommandOutcome
+    /** Known weight on the platform → units per gram; the message carries the check reading. */
+    suspend fun calibrateKnown(grams: Float): CommandOutcome
+    /** 5 Hz CalibRaw events for up to 2 minutes. */
+    suspend fun setCalibrationStream(on: Boolean): CommandOutcome
+    /** scope: config | spool | calib | history | all (all also removes bonds and reboots). */
+    suspend fun factoryReset(scope: String): CommandOutcome
 }

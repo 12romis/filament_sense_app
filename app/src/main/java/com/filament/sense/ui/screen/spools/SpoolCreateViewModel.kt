@@ -22,11 +22,17 @@ data class SpoolFormUiState(
     val colorArgb: Int = Color.White.toArgb(),
     val nominalWeightGrams: Int = 1000,
     val coreWeightGrams: Int? = null,
+    val isPartlyUsed: Boolean = false,
+    val startNetGrams: Int? = null,
     val isActive: Boolean = false,
-    val registerOnDevice: Boolean = true,
     val deviceConnected: Boolean = false,
     val isSaving: Boolean = false,
+    /** «Котушка вже стоїть на вагах?» is open (create screen, connected). */
+    val askOnScale: Boolean = false,
 )
+
+/** Result of saving; [reviewSpoolId] set when the device flagged an implausible weight. */
+data class SpoolSaveResult(val message: String, val reviewSpoolId: Int? = null)
 
 @HiltViewModel
 class SpoolCreateViewModel @Inject constructor(
@@ -38,8 +44,8 @@ class SpoolCreateViewModel @Inject constructor(
     val state: StateFlow<SpoolFormUiState> = _state.asStateFlow()
 
     /** Outcome text; the screen shows it and goes back. */
-    private val _done = MutableSharedFlow<String>(extraBufferCapacity = 1)
-    val done: SharedFlow<String> = _done.asSharedFlow()
+    private val _done = MutableSharedFlow<SpoolSaveResult>(extraBufferCapacity = 1)
+    val done: SharedFlow<SpoolSaveResult> = _done.asSharedFlow()
 
     init {
         viewModelScope.launch {
@@ -53,22 +59,39 @@ class SpoolCreateViewModel @Inject constructor(
     fun onColorChange(argb: Int) { _state.value = _state.value.copy(colorArgb = argb) }
     fun onNominalWeightChange(value: Int) { _state.value = _state.value.copy(nominalWeightGrams = value) }
     fun onCoreWeightChange(value: Int?) { _state.value = _state.value.copy(coreWeightGrams = value) }
-    fun onRegisterOnDeviceChange(value: Boolean) { _state.value = _state.value.copy(registerOnDevice = value) }
+    fun onPartlyUsedChange(value: Boolean) { _state.value = _state.value.copy(isPartlyUsed = value) }
+    fun onStartNetChange(value: Int?) { _state.value = _state.value.copy(startNetGrams = value) }
 
+    /** Save button: asks whether the spool is on the scale when the device is connected. */
     fun save() {
         val s = _state.value
         if (s.isSaving) return
+        if (s.deviceConnected) _state.value = s.copy(askOnScale = true) else create(registerOnDevice = false)
+    }
+
+    fun answerOnScale(onScale: Boolean) {
+        _state.value = _state.value.copy(askOnScale = false)
+        create(registerOnDevice = onScale)
+    }
+
+    fun dismissOnScale() { _state.value = _state.value.copy(askOnScale = false) }
+
+    private fun create(registerOnDevice: Boolean) {
+        val s = _state.value
         _state.value = s.copy(isSaving = true)
         viewModelScope.launch {
-            val outcome = createSpool(
+            val created = createSpool(
                 name = s.name,
                 colorArgb = s.colorArgb,
                 nominalWeight = s.nominalWeightGrams,
-                coreWeight = s.coreWeightGrams,
-                registerOnDevice = s.registerOnDevice && s.deviceConnected,
+                coreWeight = if (s.isPartlyUsed) null else s.coreWeightGrams,
+                startNet = if (s.isPartlyUsed) s.startNetGrams else null,
+                registerOnDevice = registerOnDevice,
             )
             _state.value = _state.value.copy(isSaving = false)
-            _done.emit(outcome.text)
+            val outcome = created.outcome
+            val review = (outcome as? com.filament.sense.domain.model.CommandOutcome.Success)?.needsReview == true
+            _done.emit(SpoolSaveResult(outcome.text, if (review) created.id else null))
         }
     }
 }

@@ -6,6 +6,7 @@ import androidx.room.Room
 import com.filament.sense.data.local.AppDatabase
 import com.filament.sense.data.local.MIGRATION_2_3
 import com.filament.sense.data.local.MIGRATION_3_4
+import com.filament.sense.data.local.MIGRATION_4_5
 import com.filament.sense.data.local.dao.MeasurementDao
 import com.filament.sense.data.local.dao.SpoolDao
 import com.filament.sense.data.repository.DeviceRepositoryImpl
@@ -47,7 +48,7 @@ abstract class AppModule {
                 context,
                 AppDatabase::class.java,
                 "filament_sense.db",
-            ).addMigrations(MIGRATION_2_3, MIGRATION_3_4).fallbackToDestructiveMigration().build()
+            ).addMigrations(MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5).fallbackToDestructiveMigration().build()
 
         @Provides
         @Singleton

@@ -46,6 +46,8 @@ class SpoolEditViewModel @Inject constructor(
                 colorArgb = spool.colorArgb,
                 nominalWeightGrams = spool.nominalWeightGrams,
                 coreWeightGrams = spool.coreWeightGrams,
+                isPartlyUsed = spool.startNetGrams != null,
+                startNetGrams = spool.startNetGrams,
                 isActive = spool.isActive,
             )
         }
@@ -55,6 +57,8 @@ class SpoolEditViewModel @Inject constructor(
     fun onColorChange(argb: Int) { _state.value = _state.value.copy(colorArgb = argb) }
     fun onNominalWeightChange(value: Int) { _state.value = _state.value.copy(nominalWeightGrams = value) }
     fun onCoreWeightChange(value: Int?) { _state.value = _state.value.copy(coreWeightGrams = value) }
+    fun onPartlyUsedChange(value: Boolean) { _state.value = _state.value.copy(isPartlyUsed = value) }
+    fun onStartNetChange(value: Int?) { _state.value = _state.value.copy(startNetGrams = value) }
 
     fun save() {
         val s = _state.value
@@ -66,7 +70,8 @@ class SpoolEditViewModel @Inject constructor(
                 name = s.name,
                 colorArgb = s.colorArgb,
                 nominalWeight = s.nominalWeightGrams,
-                coreWeight = s.coreWeightGrams,
+                coreWeight = if (s.isPartlyUsed) null else s.coreWeightGrams,
+                startNet = if (s.isPartlyUsed) s.startNetGrams else null,
             )
             _state.value = _state.value.copy(isSaving = false)
             _navigateBack.emit(outcome.text)

@@ -3,6 +3,7 @@ package com.filament.sense.ui.screen.printer
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.filament.sense.domain.model.CommandOutcome
+import com.filament.sense.domain.model.ConfigData
 import com.filament.sense.domain.model.DeviceState
 import com.filament.sense.domain.model.PrinterStatus
 import com.filament.sense.domain.model.SpoolSlot
@@ -27,6 +28,8 @@ class PrinterViewModel @Inject constructor(
 ) : ViewModel() {
 
     val deviceState: StateFlow<DeviceState> = deviceRepository.deviceState
+    /** Defaults for the reprint bed temperature and filament load temperature. */
+    val config: StateFlow<ConfigData?> = deviceRepository.config
     val printerStatus: StateFlow<PrinterStatus?> = printer.status
     val filesList: StateFlow<List<String>> = printer.files
 
@@ -63,7 +66,7 @@ class PrinterViewModel @Inject constructor(
     fun heatNozzle(targetCelsius: Int) = run { printer.heatNozzle(targetCelsius) }
     fun cancel() = run { printer.cancel() }
 
-    /** [bedCelsius] null — device default (printer.reprint_bed_c); the picker arrives in A3. */
+    /** [bedCelsius] null — device default (printer.reprint_bed_c). */
     fun reprint(fileOverride: String = "", bedCelsius: Int? = null) =
         run { printer.reprint(fileOverride.ifBlank { null }, bedCelsius) }
 

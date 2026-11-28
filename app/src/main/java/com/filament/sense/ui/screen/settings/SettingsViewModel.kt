@@ -16,18 +16,13 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
-private const val PREF_NOTIFICATIONS_ENABLED = "notifications_enabled"
+const val PREF_NOTIFICATIONS_ENABLED = "notifications_enabled"
 
 data class SettingsUiState(
     val deviceName: String = "",
     val deviceState: DeviceState = DeviceState.DISCONNECTED,
     val mac: String? = null,
     val notificationsEnabled: Boolean = false,
-    /** bambu.host з конфігу пристрою (get_config). */
-    val mqttHostFromDevice: String = "",
-    /** Поточний текст у полі вводу (редагований користувачем). */
-    val draftMqttHost: String = "",
-    val isMqttHostDirty: Boolean = false,
     val snackbarMessage: String? = null,
 )
 
@@ -45,42 +40,14 @@ class SettingsViewModel @Inject constructor(
 
     init {
         viewModelScope.launch {
-            combine(
-                deviceRepo.deviceState,
-                deviceRepo.deviceName,
-                deviceRepo.config,
-            ) { deviceState, deviceName, config ->
-                Triple(deviceState, deviceName, config)
-            }.collect { (deviceState, deviceName, config) ->
-                val current = _state.value
-                val mqttFromDevice = config?.mqttHost ?: ""
-                _state.value = current.copy(
+            combine(deviceRepo.deviceState, deviceRepo.deviceName) { deviceState, deviceName ->
+                deviceState to deviceName
+            }.collect { (deviceState, deviceName) ->
+                _state.value = _state.value.copy(
                     deviceState = deviceState,
                     deviceName = deviceName,
                     mac = deviceRepo.lastConnectedMac,
-                    mqttHostFromDevice = mqttFromDevice,
-                    // Якщо ще не редагував — підтягнути з пристрою
-                    draftMqttHost = if (!current.isMqttHostDirty) mqttFromDevice else current.draftMqttHost,
                 )
-            }
-        }
-    }
-
-    fun onMqttHostDraftChange(value: String) {
-        _state.value = _state.value.copy(
-            draftMqttHost = value,
-            isMqttHostDirty = value != _state.value.mqttHostFromDevice,
-        )
-    }
-
-    fun saveMqttHost() {
-        val host = _state.value.draftMqttHost.trim()
-        viewModelScope.launch {
-            val outcome = deviceRepo.setMqttHost(host)
-            _state.value = if (outcome.isSuccess) {
-                _state.value.copy(isMqttHostDirty = false, mqttHostFromDevice = host, snackbarMessage = outcome.text)
-            } else {
-                _state.value.copy(snackbarMessage = outcome.text)
             }
         }
     }

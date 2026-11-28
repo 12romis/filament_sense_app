@@ -27,4 +27,6 @@ data class SpoolEntity(
     val baselineTimestamp: Long? = null,
     /** Вага порожньої котушки, якщо відома (етикетка, рефіл); null — рахуємо від номіналу. */
     val coreWeightGrams: Int? = null,
+    /** Для вже початої котушки — оцінка залишку на момент реєстрації; null — повна котушка (номінал). */
+    val startNetGrams: Int? = null,
 )

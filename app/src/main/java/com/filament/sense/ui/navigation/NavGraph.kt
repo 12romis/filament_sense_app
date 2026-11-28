@@ -1,5 +1,12 @@
 package com.filament.sense.ui.navigation
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.ui.Modifier
+import com.filament.sense.ui.events.DeviceEventHost
+import com.filament.sense.ui.screen.environment.EnvironmentScreen
+import com.filament.sense.ui.screen.settings.CalibrationScreen
+import com.filament.sense.ui.screen.settings.DeviceSettingsScreen
 import androidx.compose.runtime.Composable
 import androidx.navigation.NavController
 import androidx.navigation.NavGraph.Companion.findStartDestination
@@ -31,6 +38,9 @@ sealed class Screen(val route: String) {
     object SpoolCreate : Screen("spools/create")
     object Printer     : Screen("printer")
     object Settings    : Screen("settings")
+    object DeviceSettings : Screen("settings/device")
+    object Calibration : Screen("settings/calibration")
+    object Environment : Screen("environment")
 }
 
 /**
@@ -50,6 +60,7 @@ fun NavGraph(
     navController: NavHostController = rememberNavController(),
     startDestination: String = Screen.Home.route,
 ) {
+    Box(modifier = Modifier.fillMaxSize()) {
     NavHost(
         navController = navController,
         startDestination = startDestination,
@@ -85,5 +96,16 @@ fun NavGraph(
         composable(Screen.Settings.route) {
             SettingsScreen(navController = navController)
         }
+        composable(Screen.DeviceSettings.route) {
+            DeviceSettingsScreen(navController = navController)
+        }
+        composable(Screen.Calibration.route) {
+            CalibrationScreen(navController = navController)
+        }
+        composable(Screen.Environment.route) {
+            EnvironmentScreen(navController = navController)
+        }
+    }
+    DeviceEventHost(navController = navController)
     }
 }

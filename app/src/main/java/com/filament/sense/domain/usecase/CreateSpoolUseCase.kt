@@ -11,6 +11,7 @@ class CreateSpoolUseCase @Inject constructor(
         colorArgb: Int,
         nominalWeight: Int,
         coreWeight: Int?,
+        startNet: Int?,
         registerOnDevice: Boolean,
-    ) = spoolRepository.createSpool(name, colorArgb, nominalWeight, coreWeight, registerOnDevice)
+    ) = spoolRepository.createSpool(name, colorArgb, nominalWeight, coreWeight, startNet, registerOnDevice)
 }

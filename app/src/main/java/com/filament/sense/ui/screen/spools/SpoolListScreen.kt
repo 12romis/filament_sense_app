@@ -1,5 +1,6 @@
 package com.filament.sense.ui.screen.spools
 
+import com.filament.sense.ui.navigation.navigateToTab
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -44,7 +45,7 @@ fun SpoolListScreen(
         bottomBar = {
             BottomNav(
                 currentRoute = "spools",
-                onItemClick = { route -> if (route != "spools") navController.navigate(route) },
+                onItemClick = { route -> if (route != "spools") navController.navigateToTab(route) },
             )
         },
         floatingActionButton = {

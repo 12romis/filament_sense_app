@@ -83,6 +83,8 @@ class HomeViewModel @Inject constructor(
                 Triple(deviceState, deviceName, spools)
             }.collect { (deviceState, deviceName, spools) ->
                 val current = _state.value
+                // Читаємо щоразу: MAC з'являється після першого підключення через пошук.
+                val hasMac = deviceRepo.lastConnectedMac != null
 
                 when {
                     // Успішне підключення — скасовуємо таймаут, скидаємо лічильник
@@ -94,7 +96,7 @@ class HomeViewModel @Inject constructor(
                     // Несподіваний розрив із CONNECTED → починаємо серію reconnect
                     deviceState == DeviceState.DISCONNECTED &&
                     current.deviceState == DeviceState.CONNECTED &&
-                    hasLastMac && !deviceRepo.wasManualDisconnect -> {
+                    hasMac && !deviceRepo.wasManualDisconnect -> {
                         reconnectAttempts = 0
                         startAutoConnect()
                     }
@@ -107,7 +109,7 @@ class HomeViewModel @Inject constructor(
                     activeSpool = spools.firstOrNull { it.isActive },
                     showReconnectCta = if (deviceState == DeviceState.CONNECTED) false
                                       else current.showReconnectCta,
-                    hasLastMac = hasLastMac,
+                    hasLastMac = hasMac,
                 )
             }
         }

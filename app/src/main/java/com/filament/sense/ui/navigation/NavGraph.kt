@@ -1,6 +1,8 @@
 package com.filament.sense.ui.navigation
 
 import androidx.compose.runtime.Composable
+import androidx.navigation.NavController
+import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavHostController
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
@@ -29,6 +31,18 @@ sealed class Screen(val route: String) {
     object SpoolCreate : Screen("spools/create")
     object Printer     : Screen("printer")
     object Settings    : Screen("settings")
+}
+
+/**
+ * Перехід між вкладками нижньої навігації: одна копія кожної вкладки в стеку, «Назад» веде
+ * на стартовий екран, стан вкладки (і її ViewModel) зберігається між перемиканнями.
+ */
+fun NavController.navigateToTab(route: String) {
+    navigate(route) {
+        popUpTo(graph.findStartDestination().id) { saveState = true }
+        launchSingleTop = true
+        restoreState = true
+    }
 }
 
 @Composable

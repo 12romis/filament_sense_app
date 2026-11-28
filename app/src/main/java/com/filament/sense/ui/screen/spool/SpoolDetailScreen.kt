@@ -1,5 +1,6 @@
 package com.filament.sense.ui.screen.spool
 
+import com.filament.sense.ui.navigation.navigateToTab
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -99,7 +100,7 @@ fun SpoolDetailScreen(
         bottomBar = {
             BottomNav(
                 currentRoute = "spools",
-                onItemClick = { route -> navController.navigate(route) },
+                onItemClick = { route -> navController.navigateToTab(route) },
             )
         },
     ) { innerPadding ->

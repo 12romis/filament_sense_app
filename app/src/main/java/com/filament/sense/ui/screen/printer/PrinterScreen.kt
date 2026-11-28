@@ -1,5 +1,6 @@
 package com.filament.sense.ui.screen.printer
 
+import com.filament.sense.ui.navigation.navigateToTab
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -115,7 +116,7 @@ fun PrinterScreen(
             BottomNav(
                 currentRoute = "printer",
                 onItemClick = { route ->
-                    if (route != "printer") navController.navigate(route)
+                    if (route != "printer") navController.navigateToTab(route)
                 },
             )
         },

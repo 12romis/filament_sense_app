@@ -1,5 +1,6 @@
 package com.filament.sense.ui.screen.home
 
+import com.filament.sense.ui.navigation.navigateToTab
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -77,7 +78,7 @@ fun HomeScreen(
             BottomNav(
                 currentRoute = "home",
                 onItemClick = { route ->
-                    if (route != "home") navController.navigate(route)
+                    if (route != "home") navController.navigateToTab(route)
                 },
             )
         },

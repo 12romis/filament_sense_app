@@ -30,6 +30,10 @@ interface SpoolDao {
     @Query("DELETE FROM spools")
     suspend fun deleteAll()
 
+    /** Видаляє котушки, яких немає в [keepIds] (разом із їхньою історією — CASCADE). */
+    @Query("DELETE FROM spools WHERE id NOT IN (:keepIds)")
+    suspend fun deleteAllExcept(keepIds: List<Int>)
+
     @Query("""
         UPDATE spools SET
             grossWeightGrams = :grossWeight,

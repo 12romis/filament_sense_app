@@ -1,5 +1,6 @@
 package com.filament.sense.ui.screen.settings
 
+import com.filament.sense.ui.navigation.navigateToTab
 import android.Manifest
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -115,7 +116,7 @@ fun SettingsScreen(
         bottomBar = {
             BottomNav(
                 currentRoute = "settings",
-                onItemClick = { route -> if (route != "settings") navController.navigate(route) },
+                onItemClick = { route -> if (route != "settings") navController.navigateToTab(route) },
             )
         },
     ) { innerPadding ->

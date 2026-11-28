@@ -8,8 +8,10 @@ import android.content.SharedPreferences
 import android.os.Environment
 import android.provider.MediaStore
 import android.util.Log
+import androidx.room.withTransaction
 import com.filament.sense.data.ble.BleDataParser
 import com.filament.sense.data.ble.BleManager
+import com.filament.sense.data.local.AppDatabase
 import com.filament.sense.data.local.dao.MeasurementDao
 import com.filament.sense.data.local.dao.SpoolDao
 import com.filament.sense.data.local.entity.MeasurementEntity
@@ -70,6 +72,7 @@ private data class BleSpoolData(
 @Singleton
 class SpoolRepositoryImpl @Inject constructor(
     private val bleManager: BleManager,
+    private val database: AppDatabase,
     private val spoolDao: SpoolDao,
     private val measurementDao: MeasurementDao,
     private val prefs: SharedPreferences,
@@ -138,10 +141,22 @@ class SpoolRepositoryImpl @Inject constructor(
             }
         }
 
+        // Без з'єднання live-даних немає: інакше цикл нижче писав би в історію останнє
+        // отримане значення, доки живий процес (рівні лінії на графіках).
+        scope.launch {
+            bleManager.deviceState.collect { state ->
+                if (state == DeviceState.DISCONNECTED || state == DeviceState.SCANNING) {
+                    _liveBleData.value = null
+                }
+            }
+        }
+
         scope.launch {
             while (true) {
                 delay(MEASUREMENT_INTERVAL_MS)
                 val live = _liveBleData.value ?: continue
+                // Прошивка шле вагу щохвилини; старіші дані — це вже не поточний вимір.
+                if (System.currentTimeMillis() - live.syncTimestamp > MEASUREMENT_INTERVAL_MS) continue
                 val active = spoolDao.getActiveSpool() ?: continue
                 val env = envData.value
                 measurementDao.insert(
@@ -318,8 +333,22 @@ class SpoolRepositoryImpl @Inject constructor(
             )
         }
 
-        spoolDao.deleteAll()
-        spoolDao.upsertAll(entities)
+        // Активною може бути лише одна котушка.
+        val firstActive = entities.indexOfFirst { it.isActive }
+        val normalized = entities.mapIndexed { i, e ->
+            if (e.isActive && i != firstActive) e.copy(isActive = false) else e
+        }
+        // measurements посилаються на spools з CASCADE: deleteAll() стер би всю історію.
+        // Upsert оновлює наявні рядки на місці, тож історія котушок із бекапу лишається;
+        // видаляються (з історією) лише котушки, яких у бекапі немає.
+        database.withTransaction {
+            if (normalized.isEmpty()) {
+                spoolDao.deleteAll()
+            } else {
+                spoolDao.deleteAllExcept(normalized.map { it.id })
+            }
+            spoolDao.upsertAll(normalized)
+        }
     }
 
     /**

@@ -1,5 +1,6 @@
 package com.filament.sense.ui.screen.analytics
 
+import com.filament.sense.ui.navigation.navigateToTab
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -26,7 +27,7 @@ fun AnalyticsScreen(
         bottomBar = {
             BottomNav(
                 currentRoute = "analytics",
-                onItemClick = { route -> if (route != "analytics") navController.navigate(route) },
+                onItemClick = { route -> if (route != "analytics") navController.navigateToTab(route) },
             )
         },
     ) { innerPadding ->

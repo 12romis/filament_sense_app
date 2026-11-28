@@ -1,0 +1,170 @@
+{
+  "formatVersion": 1,
+  "database": {
+    "version": 6,
+    "identityHash": "e0459a82175f971dc74aa8f079216c8b",
+    "entities": [
+      {
+        "tableName": "spools",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `name` TEXT NOT NULL, `colorArgb` INTEGER NOT NULL, `nominalWeightGrams` INTEGER NOT NULL, `baselineWeight` REAL NOT NULL, `isActive` INTEGER NOT NULL, `startDate` INTEGER, `grossWeightGrams` REAL NOT NULL, `remainingGrams` REAL NOT NULL, `hasFilament` INTEGER NOT NULL, `syncTimestamp` INTEGER, `baselineTimestamp` INTEGER, `coreWeightGrams` INTEGER, `startNetGrams` INTEGER)",
+        "fields": [
+          {
+            "fieldPath": "id",
+            "columnName": "id",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "name",
+            "columnName": "name",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "colorArgb",
+            "columnName": "colorArgb",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "nominalWeightGrams",
+            "columnName": "nominalWeightGrams",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "baselineWeight",
+            "columnName": "baselineWeight",
+            "affinity": "REAL",
+            "notNull": true
+          },
+          {
+            "fieldPath": "isActive",
+            "columnName": "isActive",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "startDate",
+            "columnName": "startDate",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "grossWeightGrams",
+            "columnName": "grossWeightGrams",
+            "affinity": "REAL",
+            "notNull": true
+          },
+          {
+            "fieldPath": "remainingGrams",
+            "columnName": "remainingGrams",
+            "affinity": "REAL",
+            "notNull": true
+          },
+          {
+            "fieldPath": "hasFilament",
+            "columnName": "hasFilament",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "syncTimestamp",
+            "columnName": "syncTimestamp",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "baselineTimestamp",
+            "columnName": "baselineTimestamp",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "coreWeightGrams",
+            "columnName": "coreWeightGrams",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "startNetGrams",
+            "columnName": "startNetGrams",
+            "affinity": "INTEGER"
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": true,
+          "columnNames": [
+            "id"
+          ]
+        }
+      },
+      {
+        "tableName": "device_history",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`timestamp` INTEGER NOT NULL, `spoolId` INTEGER NOT NULL, `grossGrams` REAL, `remainingGrams` REAL, `temperature` REAL, `humidity` REAL, `pressure` REAL, `flags` INTEGER NOT NULL, PRIMARY KEY(`timestamp`))",
+        "fields": [
+          {
+            "fieldPath": "timestamp",
+            "columnName": "timestamp",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "spoolId",
+            "columnName": "spoolId",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "grossGrams",
+            "columnName": "grossGrams",
+            "affinity": "REAL"
+          },
+          {
+            "fieldPath": "remainingGrams",
+            "columnName": "remainingGrams",
+            "affinity": "REAL"
+          },
+          {
+            "fieldPath": "temperature",
+            "columnName": "temperature",
+            "affinity": "REAL"
+          },
+          {
+            "fieldPath": "humidity",
+            "columnName": "humidity",
+            "affinity": "REAL"
+          },
+          {
+            "fieldPath": "pressure",
+            "columnName": "pressure",
+            "affinity": "REAL"
+          },
+          {
+            "fieldPath": "flags",
+            "columnName": "flags",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "timestamp"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_device_history_spoolId",
+            "unique": false,
+            "columnNames": [
+              "spoolId"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_device_history_spoolId` ON `${TABLE_NAME}` (`spoolId`)"
+          }
+        ]
+      }
+    ],
+    "setupQueries": [
+      "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, 'e0459a82175f971dc74aa8f079216c8b')"
+    ]
+  }
+}

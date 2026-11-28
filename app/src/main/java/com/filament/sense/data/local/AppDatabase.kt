@@ -4,9 +4,9 @@ import androidx.room.Database
 import androidx.room.RoomDatabase
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
-import com.filament.sense.data.local.dao.MeasurementDao
+import com.filament.sense.data.local.dao.HistoryDao
 import com.filament.sense.data.local.dao.SpoolDao
-import com.filament.sense.data.local.entity.MeasurementEntity
+import com.filament.sense.data.local.entity.HistoryEntity
 import com.filament.sense.data.local.entity.SpoolEntity
 
 val MIGRATION_2_3 = object : Migration(2, 3) {
@@ -33,12 +33,37 @@ val MIGRATION_4_5 = object : Migration(4, 5) {
     }
 }
 
+/**
+ * v6: device history journal replaces the app-side 5-minute samples (A4). Old samples are
+ * copied into device_history (environment flag set where temperature exists) and the
+ * measurements table is dropped.
+ */
+val MIGRATION_5_6 = object : Migration(5, 6) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL(
+            """CREATE TABLE IF NOT EXISTS `device_history` (
+                `timestamp` INTEGER NOT NULL, `spoolId` INTEGER NOT NULL, `grossGrams` REAL,
+                `remainingGrams` REAL, `temperature` REAL, `humidity` REAL, `pressure` REAL,
+                `flags` INTEGER NOT NULL, PRIMARY KEY(`timestamp`))"""
+        )
+        db.execSQL("CREATE INDEX IF NOT EXISTS `index_device_history_spoolId` ON `device_history` (`spoolId`)")
+        db.execSQL(
+            """INSERT OR IGNORE INTO device_history
+                 (timestamp, spoolId, grossGrams, remainingGrams, temperature, humidity, pressure, flags)
+               SELECT timestamp, spoolId, NULL, remainingGrams, temperature, humidity, NULL,
+                      CASE WHEN temperature IS NULL THEN 0 ELSE 4 END
+               FROM measurements"""
+        )
+        db.execSQL("DROP TABLE IF EXISTS measurements")
+    }
+}
+
 @Database(
-    entities = [SpoolEntity::class, MeasurementEntity::class],
-    version = 5,
-    exportSchema = false,
+    entities = [SpoolEntity::class, HistoryEntity::class],
+    version = 6,
+    exportSchema = true,
 )
 abstract class AppDatabase : RoomDatabase() {
     abstract fun spoolDao(): SpoolDao
-    abstract fun measurementDao(): MeasurementDao
+    abstract fun historyDao(): HistoryDao
 }

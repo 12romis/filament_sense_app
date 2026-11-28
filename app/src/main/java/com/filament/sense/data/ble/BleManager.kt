@@ -10,6 +10,9 @@ import android.util.Log
 import com.filament.sense.data.ble.protocol.CommandJson
 import com.filament.sense.data.ble.protocol.DeviceMessage
 import com.filament.sense.data.ble.protocol.EvtReassembler
+import com.filament.sense.data.ble.protocol.HistoryCodec
+import com.filament.sense.data.ble.protocol.HistoryFrame
+import com.filament.sense.data.ble.protocol.HistoryRecordDto
 import com.filament.sense.data.ble.protocol.StateCodec
 import com.filament.sense.domain.model.DeviceEvent
 import com.filament.sense.domain.model.DeviceSnapshot
@@ -28,6 +31,9 @@ import com.welie.blessed.ScanFailure
 import com.welie.blessed.WriteType
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -114,6 +120,10 @@ class BleManager @Inject constructor(
     private val pending = ConcurrentHashMap<Int, CompletableDeferred<BleResult>>()
     private val seq = AtomicInteger(0)
 
+    /** HISTORY frames of the running sync; null when no sync is waiting for them. */
+    @Volatile private var historyFrames: Channel<ByteArray>? = null
+    private val historyMutex = Mutex()
+
     /** Set when a bond was just created in this connection: an immediate drop means rejection. */
     private var bondedThisSession = false
 
@@ -179,6 +189,7 @@ class BleManager @Inject constructor(
                 }
                 GattConstants.PRINTER_UUID -> BleDataParser.parsePrinterStatus(value)?.let { _printerStatus.value = it }
                 GattConstants.EVT_UUID -> reassembler.push(value)?.let(::onMessage)
+                GattConstants.HISTORY_UUID -> historyFrames?.trySend(value)
                 GattConstants.DIS_FIRMWARE_REV_UUID -> _firmwareVersion.value = value.toString(Charsets.UTF_8)
                 GattConstants.DIS_SOFTWARE_REV_UUID -> {
                     val rev = value.toString(Charsets.UTF_8)
@@ -201,6 +212,7 @@ class BleManager @Inject constructor(
         peripheral.setNotify(GattConstants.SERVICE_UUID, GattConstants.EVT_UUID, true)
         peripheral.setNotify(GattConstants.SERVICE_UUID, GattConstants.STATE_UUID, true)
         peripheral.setNotify(GattConstants.SERVICE_UUID, GattConstants.PRINTER_UUID, true)
+        peripheral.setNotify(GattConstants.SERVICE_UUID, GattConstants.HISTORY_UUID, true)
         peripheral.readCharacteristic(GattConstants.DIS_SERVICE_UUID, GattConstants.DIS_SOFTWARE_REV_UUID)
         peripheral.readCharacteristic(GattConstants.DIS_SERVICE_UUID, GattConstants.DIS_FIRMWARE_REV_UUID)
         // Encrypted read: triggers pairing if the phone is not bonded and moves us to CONNECTED.
@@ -256,6 +268,7 @@ class BleManager @Inject constructor(
             _snapshot.value = null
             _printerStatus.value = null
             failPending("not_connected", "з'єднання розірвано")
+            historyFrames?.close()
         }
 
         override fun onDiscoveredPeripheral(
@@ -379,6 +392,41 @@ class BleManager @Inject constructor(
         return withTimeoutOrNull(timeoutMs) { answer.await() } ?: run {
             pending.remove(s)
             BleResult.Error("timeout", "пристрій не відповів")
+        }
+    }
+
+    /**
+     * history_sync (contract v2 §7): streams device records with ts >= [sinceSeconds] into
+     * [onBatch] until the end frame. One sync at a time; stops after 15 s without frames.
+     */
+    suspend fun syncHistory(
+        sinceSeconds: Long,
+        onBatch: suspend (List<HistoryRecordDto>) -> Unit,
+    ): BleResult = historyMutex.withLock {
+        val frames = Channel<ByteArray>(Channel.UNLIMITED)
+        historyFrames = frames
+        try {
+            val start = command("history_sync", JSONObject().put("since", sinceSeconds))
+            if (start !is BleResult.Ok) return@withLock start
+            val expected = start.res.optLong("count")
+            var received = 0L
+            while (true) {
+                val bytes = withTimeoutOrNull(15_000) { frames.receiveCatching().getOrNull() }
+                    ?: return@withLock BleResult.Error("timeout", "синхронізацію історії перервано ($received з $expected)")
+                when (val frame = HistoryCodec.decode(bytes)) {
+                    is HistoryFrame.Data -> {
+                        received += frame.records.size
+                        onBatch(frame.records)
+                    }
+                    is HistoryFrame.End -> return@withLock BleResult.Ok(JSONObject().put("count", received))
+                    null -> Log.w(TAG, "bad history frame (${bytes.size} bytes)")
+                }
+            }
+            @Suppress("UNREACHABLE_CODE")  // the loop only exits through return
+            BleResult.Error("internal", "")
+        } finally {
+            historyFrames = null
+            frames.close()
         }
     }
 }

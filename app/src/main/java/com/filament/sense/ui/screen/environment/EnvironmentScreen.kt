@@ -40,6 +40,7 @@ fun EnvironmentScreen(
 ) {
     val env by viewModel.env.collectAsStateWithLifecycle()
     val history by viewModel.history.collectAsStateWithLifecycle()
+    val sync by viewModel.syncState.collectAsStateWithLifecycle()
 
     Scaffold(containerColor = MaterialTheme.colorScheme.background) { innerPadding ->
         Column(
@@ -95,7 +96,7 @@ fun EnvironmentScreen(
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
             )
             Text(
-                "Графік — із записів активної котушки; повна історія з пристрою з'явиться після синхронізації (A4).",
+                historySyncText(sync),
                 style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 16.dp),
@@ -127,4 +128,13 @@ private fun Big(icon: String, value: String, caption: String) {
             Text(caption, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
+}
+
+/** Short line about the device history sync, shared by Home and Environment. */
+fun historySyncText(state: com.filament.sense.domain.repository.HistorySyncState): String = when (state) {
+    com.filament.sense.domain.repository.HistorySyncState.Idle -> "Історія з пристрою синхронізується при підключенні"
+    is com.filament.sense.domain.repository.HistorySyncState.Syncing -> "Синхронізую історію… ${state.received} записів"
+    is com.filament.sense.domain.repository.HistorySyncState.Done ->
+        if (state.newRecords > 0) "Історію оновлено: +${state.newRecords} записів" else "Історія актуальна"
+    is com.filament.sense.domain.repository.HistorySyncState.Failed -> "Історію не синхронізовано: ${state.message}"
 }

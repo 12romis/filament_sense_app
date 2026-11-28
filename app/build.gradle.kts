@@ -49,6 +49,11 @@ android {
     }
 }
 
+// Room schemas are exported for migration tests (R8).
+ksp {
+    arg("room.schemaLocation", "$projectDir/schemas")
+}
+
 dependencies {
     // Core
     implementation(libs.androidx.core.ktx)

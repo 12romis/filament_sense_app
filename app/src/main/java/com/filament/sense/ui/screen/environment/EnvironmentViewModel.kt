@@ -4,32 +4,29 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.filament.sense.domain.model.EnvData
 import com.filament.sense.domain.model.Measurement
+import com.filament.sense.domain.repository.HistoryRepository
+import com.filament.sense.domain.repository.HistorySyncState
 import com.filament.sense.domain.repository.SpoolRepository
-import com.filament.sense.domain.usecase.GetMeasurementsUseCase
 import dagger.hilt.android.lifecycle.HiltViewModel
-import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.flatMapLatest
-import kotlinx.coroutines.flow.flowOf
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import javax.inject.Inject
+
+private const val ENV_WINDOW_MS = 30L * 24 * 60 * 60 * 1000L
 
 @HiltViewModel
 class EnvironmentViewModel @Inject constructor(
     spoolRepository: SpoolRepository,
-    getMeasurements: GetMeasurementsUseCase,
+    historyRepository: HistoryRepository,
 ) : ViewModel() {
 
     val env: StateFlow<EnvData?> = spoolRepository.envData
 
-    /** Until the device history sync (A4/F5) the charts use the active spool's 5-minute samples. */
-    @OptIn(ExperimentalCoroutinesApi::class)
-    val history: StateFlow<List<Measurement>> = spoolRepository.spools
-        .map { list -> list.firstOrNull { it.isActive }?.id }
-        .distinctUntilChanged()
-        .flatMapLatest { id -> if (id == null) flowOf(emptyList()) else getMeasurements(id) }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+    /** Device journal, independent of spools: last 30 days. */
+    val history: StateFlow<List<Measurement>> =
+        historyRepository.environment(System.currentTimeMillis() - ENV_WINDOW_MS)
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    val syncState: StateFlow<HistorySyncState> = historyRepository.syncState
 }

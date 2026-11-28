@@ -3,7 +3,6 @@ package com.filament.sense.domain.repository
 import com.filament.sense.domain.model.CommandOutcome
 import com.filament.sense.domain.model.DeviceState
 import com.filament.sense.domain.model.EnvData
-import com.filament.sense.domain.model.Measurement
 import com.filament.sense.domain.model.SpoolSlot
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
@@ -53,13 +52,10 @@ interface SpoolRepository {
     suspend fun exportSpoolsJson(): String
 
     /**
-     * Замінює список котушок вмістом бекапу в одній транзакції. Історія вимірювань котушок,
-     * що є в бекапі, зберігається; котушки, яких у бекапі немає, видаляються разом з історією.
+     * Замінює список котушок вмістом бекапу в одній транзакції; котушки, яких у бекапі немає,
+     * видаляються. Історія з пристрою (device_history) не зачіпається.
      * @throws IllegalArgumentException якщо формат файлу невірний
      */
     suspend fun importSpoolsJson(json: String)
 
-    fun getMeasurements(spoolId: Int, sinceMs: Long): Flow<List<Measurement>>
-    /** Усереднені вимірювання по 8-годинних кошиках за останні [sinceMs] мс. */
-    fun getBucketedMeasurements(spoolId: Int, sinceMs: Long): Flow<List<Measurement>>
 }

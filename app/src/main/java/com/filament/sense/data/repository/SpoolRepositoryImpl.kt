@@ -13,16 +13,13 @@ import com.filament.sense.data.ble.BleManager
 import com.filament.sense.data.ble.BleResult
 import com.filament.sense.data.ble.protocol.CommandJson
 import com.filament.sense.data.local.AppDatabase
-import com.filament.sense.data.local.dao.MeasurementDao
 import com.filament.sense.data.local.dao.SpoolDao
-import com.filament.sense.data.local.entity.MeasurementEntity
 import com.filament.sense.data.local.entity.SpoolEntity
 import com.filament.sense.domain.model.CommandOutcome
 import com.filament.sense.domain.model.DeviceSnapshot
 import com.filament.sense.domain.model.DeviceSpoolState
 import com.filament.sense.domain.model.DeviceState
 import com.filament.sense.domain.model.EnvData
-import com.filament.sense.domain.model.Measurement
 import com.filament.sense.domain.model.SpoolSlot
 import com.filament.sense.domain.repository.CreatedSpool
 import com.filament.sense.domain.repository.DeviceRepository
@@ -31,7 +28,6 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -58,11 +54,7 @@ private const val AUTO_BACKUP_SUBDIR = "FilamentSense"
 private const val AUTO_BACKUP_FILENAME_PREFIX = "filamentsense_spools_backup_"
 private const val AUTO_BACKUP_KEEP_COUNT = 5
 
-private const val MEASUREMENT_INTERVAL_MS = 5 * 60 * 1000L
-private const val MEASUREMENTS_PER_SPOOL = 1000
 
-private const val BUCKET_8H_MS      = 8L  * 60 * 60 * 1000L  // розмір кошика для агрегації
-private const val COMPACT_AFTER_MS  = 24L * 60 * 60 * 1000L  // ущільнювати дані старші за 24 год
 const val HISTORY_WINDOW_MS         = 30L * 24 * 60 * 60 * 1000L // вікно для home-графіку (30 днів)
 
 private const val PREF_THRESHOLD_EMPTY = "threshold_empty"
@@ -75,7 +67,6 @@ class SpoolRepositoryImpl @Inject constructor(
     private val deviceRepository: DeviceRepository,
     private val database: AppDatabase,
     private val spoolDao: SpoolDao,
-    private val measurementDao: MeasurementDao,
     private val prefs: SharedPreferences,
     @ApplicationContext private val context: Context,
 ) : SpoolRepository {
@@ -125,34 +116,7 @@ class SpoolRepositoryImpl @Inject constructor(
             bleManager.snapshot.filterNotNull().collect { snap -> persistTelemetry(snap) }
         }
 
-        scope.launch {
-            while (true) {
-                delay(MEASUREMENT_INTERVAL_MS)
-                val snap = bleManager.snapshot.value ?: continue
-                // STATE comes at least once a minute; anything older is not a current reading.
-                if (System.currentTimeMillis() - snap.receivedAtMs > MEASUREMENT_INTERVAL_MS) continue
-                val remaining = snap.remainingGrams ?: continue
-                if (snap.spoolState != DeviceSpoolState.ACTIVE || snap.spoolId > Int.MAX_VALUE) continue
-                val spoolId = snap.spoolId.toInt()
-                if (spoolDao.getById(spoolId) == null) continue
-                measurementDao.insert(
-                    MeasurementEntity(
-                        spoolId = spoolId,
-                        remainingGrams = remaining,
-                        temperature = snap.env?.temperature,
-                        humidity = snap.env?.humidity,
-                    )
-                )
-                measurementDao.trimSpoolToLimit(spoolId, MEASUREMENTS_PER_SPOOL)
-                // Ущільнення тут-таки: окремий 8-годинний таймер міг би не спрацювати,
-                // якщо процес довго не жив.
-                compactAllSpools()
-            }
-        }
-
-        // Одноразовий прохід одразу при старті — на випадок, якщо попередній процес помер
-        // до ущільнення.
-        scope.launch { compactAllSpools() }
+        // History is recorded on the device and synced by HistoryRepository (A4).
     }
 
     private fun SpoolSlot.withLive(snap: DeviceSnapshot) = copy(
@@ -349,14 +313,6 @@ class SpoolRepositoryImpl @Inject constructor(
 
     override suspend fun sendManualReport(): CommandOutcome = deviceRepository.sendManualReport()
 
-    /** Для даних старших за 24 год залишає лише один запис на 8-год кошик (на котушку). */
-    private suspend fun compactAllSpools() {
-        val cutoff = System.currentTimeMillis() - COMPACT_AFTER_MS
-        spoolDao.getAllSpools().first().forEach { entity ->
-            measurementDao.compactOldMeasurements(entity.id, cutoff, BUCKET_8H_MS)
-        }
-    }
-
     override suspend fun exportSpoolsJson(): String {
         val entities = spoolDao.getAllSpools().first()
         val spoolsArray = JSONArray()
@@ -423,9 +379,8 @@ class SpoolRepositoryImpl @Inject constructor(
         val normalized = entities.mapIndexed { i, e ->
             if (e.isActive && i != firstActive) e.copy(isActive = false) else e
         }
-        // measurements посилаються на spools з CASCADE: deleteAll() стер би всю історію.
-        // Upsert оновлює наявні рядки на місці, тож історія котушок із бекапу лишається;
-        // видаляються (з історією) лише котушки, яких у бекапі немає.
+        // Upsert оновлює наявні рядки на місці; видаляються лише котушки, яких у бекапі немає.
+        // Історія пристрою (device_history) від котушок не залежить і не зачіпається.
         database.withTransaction {
             if (normalized.isEmpty()) {
                 spoolDao.deleteAll()
@@ -495,24 +450,6 @@ class SpoolRepositoryImpl @Inject constructor(
     override fun getSpoolById(id: Int): Flow<SpoolSlot?> =
         spools.map { list -> list.find { it.id == id } }
 
-    override fun getMeasurements(spoolId: Int, sinceMs: Long): Flow<List<Measurement>> =
-        measurementDao.getMeasurementsForSpool(spoolId, sinceMs)
-            .map { entities -> entities.map { it.toDomain() } }
-
-    override fun getBucketedMeasurements(spoolId: Int, sinceMs: Long): Flow<List<Measurement>> =
-        measurementDao.getBucketedMeasurements(spoolId, sinceMs, BUCKET_8H_MS)
-            .map { buckets ->
-                buckets.map { b ->
-                    Measurement(
-                        spoolIndex = b.spoolId,
-                        remainingGrams = b.remainingGrams,
-                        temperature = null,
-                        humidity = null,
-                        timestamp = b.timestamp,
-                    )
-                }
-            }
-
     private fun SpoolEntity.toDomain() = SpoolSlot(
         id = id,
         name = name,
@@ -530,11 +467,4 @@ class SpoolRepositoryImpl @Inject constructor(
         startNetGrams = startNetGrams,
     )
 
-    private fun MeasurementEntity.toDomain() = Measurement(
-        spoolIndex = spoolId,
-        remainingGrams = remainingGrams,
-        temperature = temperature,
-        humidity = humidity,
-        timestamp = timestamp,
-    )
 }

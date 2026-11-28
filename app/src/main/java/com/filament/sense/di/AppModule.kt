@@ -7,12 +7,15 @@ import com.filament.sense.data.local.AppDatabase
 import com.filament.sense.data.local.MIGRATION_2_3
 import com.filament.sense.data.local.MIGRATION_3_4
 import com.filament.sense.data.local.MIGRATION_4_5
-import com.filament.sense.data.local.dao.MeasurementDao
+import com.filament.sense.data.local.MIGRATION_5_6
+import com.filament.sense.data.local.dao.HistoryDao
 import com.filament.sense.data.local.dao.SpoolDao
 import com.filament.sense.data.repository.DeviceRepositoryImpl
+import com.filament.sense.data.repository.HistoryRepositoryImpl
 import com.filament.sense.data.repository.PrinterRepositoryImpl
 import com.filament.sense.data.repository.SpoolRepositoryImpl
 import com.filament.sense.domain.repository.DeviceRepository
+import com.filament.sense.domain.repository.HistoryRepository
 import com.filament.sense.domain.repository.PrinterRepository
 import com.filament.sense.domain.repository.SpoolRepository
 import dagger.Binds
@@ -39,6 +42,10 @@ abstract class AppModule {
     @Singleton
     abstract fun bindPrinterRepository(impl: PrinterRepositoryImpl): PrinterRepository
 
+    @Binds
+    @Singleton
+    abstract fun bindHistoryRepository(impl: HistoryRepositoryImpl): HistoryRepository
+
     companion object {
 
         @Provides
@@ -48,7 +55,11 @@ abstract class AppModule {
                 context,
                 AppDatabase::class.java,
                 "filament_sense.db",
-            ).addMigrations(MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5).fallbackToDestructiveMigration().build()
+            ).addMigrations(MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
+                // R8: no silent wipe on upgrades. Only v1 (before any migration existed) and
+                // downgrades start from an empty database.
+                .fallbackToDestructiveMigrationFrom(true, 1)
+                .fallbackToDestructiveMigrationOnDowngrade(true).build()
 
         @Provides
         @Singleton
@@ -61,6 +72,6 @@ abstract class AppModule {
 
         @Provides
         @Singleton
-        fun provideMeasurementDao(db: AppDatabase): MeasurementDao = db.measurementDao()
+        fun provideHistoryDao(db: AppDatabase): HistoryDao = db.historyDao()
     }
 }

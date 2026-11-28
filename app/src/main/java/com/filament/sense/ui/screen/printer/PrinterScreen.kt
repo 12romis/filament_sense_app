@@ -1,5 +1,7 @@
 package com.filament.sense.ui.screen.printer
 
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import com.filament.sense.ui.navigation.navigateToTab
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -97,7 +99,16 @@ fun PrinterScreen(
     val lastSyncTime by viewModel.lastSyncTime.collectAsStateWithLifecycle()
     val filesList by viewModel.filesList.collectAsStateWithLifecycle()
     val activeSpool by viewModel.activeSpool.collectAsStateWithLifecycle()
+    val message by viewModel.message.collectAsStateWithLifecycle()
     val isConnected = deviceState == DeviceState.CONNECTED
+    val snackbarHostState = remember { SnackbarHostState() }
+
+    LaunchedEffect(message) {
+        message?.let {
+            snackbarHostState.showSnackbar(it)
+            viewModel.clearMessage()
+        }
+    }
 
     var showHeatSheet by remember { mutableStateOf(false) }
     var showNozzleHeatSheet by remember { mutableStateOf(false) }
@@ -112,6 +123,7 @@ fun PrinterScreen(
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
+        snackbarHost = { SnackbarHost(snackbarHostState) },
         bottomBar = {
             BottomNav(
                 currentRoute = "printer",

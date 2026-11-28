@@ -22,6 +22,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Icon
@@ -87,8 +88,10 @@ fun SpoolFormScreen(
     onNameChange: (String) -> Unit,
     onColorChange: (Int) -> Unit,
     onNominalWeightChange: (Int) -> Unit,
-    onBaselineWeightChange: (Float) -> Unit,
+    onCoreWeightChange: (Int?) -> Unit,
     onSave: () -> Unit,
+    /** null — прапорця реєстрації немає (екран редагування). */
+    onRegisterOnDeviceChange: ((Boolean) -> Unit)? = null,
     onBack: () -> Unit,
     onDelete: (() -> Unit)? = null,
     snackbarHostState: SnackbarHostState? = null,
@@ -257,12 +260,12 @@ fun SpoolFormScreen(
 
             Spacer(modifier = Modifier.height(12.dp))
 
-            // Baseline weight
+            // Empty spool (core) weight — optional (ADR 0005)
             OutlinedTextField(
-                value = if (state.baselineWeightGrams > 0f) state.baselineWeightGrams.toInt().toString() else "",
-                onValueChange = { v -> onBaselineWeightChange(v.toFloatOrNull() ?: 0f) },
-                label = { Text("Початкова вага брутто (г)") },
-                placeholder = { Text("Не враховувати") },
+                value = state.coreWeightGrams?.toString() ?: "",
+                onValueChange = { v -> onCoreWeightChange(v.filter(Char::isDigit).toIntOrNull()?.takeIf { it > 0 }) },
+                label = { Text("Вага порожньої котушки (г)") },
+                placeholder = { Text("Невідома") },
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp),
@@ -275,16 +278,43 @@ fun SpoolFormScreen(
                 singleLine = true,
             )
             Text(
-                text = "Залишити порожнім якщо невідомо",
+                text = "Необов'язково. Якщо вага відома (етикетка, рефіл) — залишок рахується точніше; " +
+                    "інакше — від номіналу.",
                 style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
             )
 
+            if (onRegisterOnDeviceChange != null) {
+                Spacer(modifier = Modifier.height(12.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Checkbox(
+                        checked = state.registerOnDevice && state.deviceConnected,
+                        onCheckedChange = onRegisterOnDeviceChange,
+                        enabled = state.deviceConnected,
+                    )
+                    Text(
+                        text = if (state.deviceConnected) {
+                            "Котушка вже стоїть на вагах — зважити і зробити активною"
+                        } else {
+                            "Немає підключення: котушку буде лише збережено, активувати можна пізніше"
+                        },
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                }
+            }
+
             Spacer(modifier = Modifier.height(16.dp))
 
             Text(
-                text = "При збереженні Номінальна вага та Початкова вага брутто будуть також перезаписані на підключеному пристрої FilamentSense",
+                text = "Початкову вагу пристрій бере сам — свіжим стабільним виміром у момент реєстрації. " +
+                    "Номінал і назва активної котушки оновлюються і на пристрої.",
                 style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 16.dp),
@@ -294,6 +324,7 @@ fun SpoolFormScreen(
 
             Button(
                 onClick = onSave,
+                enabled = !state.isSaving,
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(48.dp)
@@ -305,7 +336,7 @@ fun SpoolFormScreen(
                 ),
             ) {
                 Text(
-                    text = saveLabel,
+                    text = if (state.isSaving) "Зважую…" else saveLabel,
                     style = MaterialTheme.typography.titleSmall.copy(fontSize = 15.sp),
                 )
             }

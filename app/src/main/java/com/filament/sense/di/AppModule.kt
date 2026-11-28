@@ -5,11 +5,14 @@ import android.content.SharedPreferences
 import androidx.room.Room
 import com.filament.sense.data.local.AppDatabase
 import com.filament.sense.data.local.MIGRATION_2_3
+import com.filament.sense.data.local.MIGRATION_3_4
 import com.filament.sense.data.local.dao.MeasurementDao
 import com.filament.sense.data.local.dao.SpoolDao
 import com.filament.sense.data.repository.DeviceRepositoryImpl
+import com.filament.sense.data.repository.PrinterRepositoryImpl
 import com.filament.sense.data.repository.SpoolRepositoryImpl
 import com.filament.sense.domain.repository.DeviceRepository
+import com.filament.sense.domain.repository.PrinterRepository
 import com.filament.sense.domain.repository.SpoolRepository
 import dagger.Binds
 import dagger.Module
@@ -31,6 +34,10 @@ abstract class AppModule {
     @Singleton
     abstract fun bindSpoolRepository(impl: SpoolRepositoryImpl): SpoolRepository
 
+    @Binds
+    @Singleton
+    abstract fun bindPrinterRepository(impl: PrinterRepositoryImpl): PrinterRepository
+
     companion object {
 
         @Provides
@@ -40,7 +47,7 @@ abstract class AppModule {
                 context,
                 AppDatabase::class.java,
                 "filament_sense.db",
-            ).addMigrations(MIGRATION_2_3).fallbackToDestructiveMigration().build()
+            ).addMigrations(MIGRATION_2_3, MIGRATION_3_4).fallbackToDestructiveMigration().build()
 
         @Provides
         @Singleton

@@ -2,28 +2,32 @@ package com.filament.sense.data.ble
 
 import java.util.UUID
 
+/**
+ * BLE contract v2 (filament_sense/docs/shared/02_ble_contract_v2.md).
+ * Base UUID 6ab7xxxx-cf0c-4a31-bff2-b42590dc21b7; v1 UUIDs are gone on purpose.
+ */
 object GattConstants {
-    // BLE device name to scan for
     const val DEVICE_NAME = "FilamentSense"
+    const val PROTOCOL_VERSION = 2
 
-    // Primary GATT service
-    val SERVICE_UUID: UUID = UUID.fromString("4fafc201-1fb5-459e-8fcc-c5c9c331914b")
+    private fun v2(short: Int): UUID = UUID.fromString("6ab7%04x-cf0c-4a31-bff2-b42590dc21b7".format(short))
 
-    // Read + Notify: 21 bytes — one slot (remaining, gross, baseline, baselineTs, hasFilament)
-    val SPOOL_DATA_UUID: UUID = UUID.fromString("beb5483e-36e1-4688-b7f5-ea07361b26a0")
+    val SERVICE_UUID: UUID = v2(0x0001)
+    /** Read + Notify (encrypted): 44-byte binary snapshot of all live data. */
+    val STATE_UUID: UUID = v2(0x0010)
+    /** Read + Notify (encrypted): printer telemetry JSON. */
+    val PRINTER_UUID: UUID = v2(0x0011)
+    /** Write with response (encrypted): JSON command with "seq". */
+    val CMD_UUID: UUID = v2(0x0020)
+    /** Notify: framed JSON — command responses and async events. */
+    val EVT_UUID: UUID = v2(0x0021)
+    /** Notify: history records (firmware F5). */
+    val HISTORY_UUID: UUID = v2(0x0030)
 
-    // Read + Notify: 12 bytes (temperature: Float, humidity: Float, pressure: Float)
-    val ENV_DATA_UUID: UUID = UUID.fromString("beb5483e-36e1-4688-b7f5-ea07361b26b0")
+    val DIS_SERVICE_UUID: UUID = UUID.fromString("0000180a-0000-1000-8000-00805f9b34fb")
+    val DIS_FIRMWARE_REV_UUID: UUID = UUID.fromString("00002a26-0000-1000-8000-00805f9b34fb")
+    val DIS_SOFTWARE_REV_UUID: UUID = UUID.fromString("00002a28-0000-1000-8000-00805f9b34fb")
 
-    // Write (no response): JSON command string
-    val CMD_UUID: UUID = UUID.fromString("beb5483e-36e1-4688-b7f5-ea07361b26b2")
-
-    // Read + Write: JSON config string (mqtt_host, …)
-    val CONFIG_UUID: UUID = UUID.fromString("beb5483e-36e1-4688-b7f5-ea07361b26b3")
-
-    // Read + Notify: JSON printer telemetry from Bambu MQTT (via ESP32)
-    val PRINTER_STATUS_UUID: UUID = UUID.fromString("beb5483e-36e1-4688-b7f5-ea07361b26b4")
-
-    // Read + Notify: JSON array of recently printed files ["file_plate_1.gcode", ...]
-    val FILES_LIST_UUID: UUID = UUID.fromString("beb5483e-36e1-4688-b7f5-ea07361b26b5")
+    /** Spool id the firmware gives to the spool migrated from the Arduino build. */
+    const val LEGACY_SPOOL_ID: Long = 0xFFFFFFFFL
 }

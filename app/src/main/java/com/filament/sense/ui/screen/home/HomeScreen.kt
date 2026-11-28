@@ -1,5 +1,6 @@
 package com.filament.sense.ui.screen.home
 
+import com.filament.sense.domain.model.LinkIssue
 import com.filament.sense.ui.navigation.navigateToTab
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.Canvas
@@ -105,6 +106,13 @@ fun HomeScreen(
                 )
             }
 
+            if (state.linkIssue != LinkIssue.NONE) {
+                LinkIssueBanner(
+                    issue = state.linkIssue,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                )
+            }
+
             // SCANNING також вважається "немає пристрою" — запобігає флешу при
             // поверненні зі ScanScreen поки StateFlow ще не оновився
             val isEmptyState = state.deviceState == DeviceState.DISCONNECTED ||
@@ -140,17 +148,21 @@ fun HomeScreen(
                         modifier = Modifier.padding(horizontal = 16.dp),
                     )
                     Spacer(modifier = Modifier.height(12.dp))
-                    state.envData?.let { env ->
-                        EnvDataCard(
-                            envData = env,
-                            modifier = Modifier.padding(horizontal = 16.dp),
-                        )
-                        Spacer(modifier = Modifier.height(12.dp))
-                    }
                     WeightHistoryChart(
                         measurements = state.activeMeasurements,
                         modifier = Modifier.padding(horizontal = 16.dp),
                         emptyHint = "Недостатньо даних\n(накопичується кожні 5 хв,\nусереднено по 8 год)",
+                    )
+                    Spacer(modifier = Modifier.height(12.dp))
+                }
+            }
+
+            // Environment is no longer tied to a spool (contract v2 STATE).
+            if (!isEmptyState) {
+                state.envData?.let { env ->
+                    EnvDataCard(
+                        envData = env,
+                        modifier = Modifier.padding(horizontal = 16.dp),
                     )
                     Spacer(modifier = Modifier.height(12.dp))
                 }
@@ -174,6 +186,29 @@ fun HomeScreen(
                 Spacer(modifier = Modifier.height(24.dp))
             }
         }
+    }
+}
+
+@Composable
+private fun LinkIssueBanner(issue: LinkIssue, modifier: Modifier = Modifier) {
+    val (title, body) = when (issue) {
+        LinkIssue.PAIRING_REQUIRED ->
+            "Потрібне сполучення" to
+                "Утримуй кнопку 1 на FilamentSense 3 секунди (світлодіод часто заблимає) і підключись ще раз протягом 2 хвилин."
+        LinkIssue.PROTOCOL_MISMATCH ->
+            "Несумісна прошивка" to
+                "Пристрій не підтримує протокол v2. Онови прошивку FilamentSense."
+        LinkIssue.NONE -> return
+    }
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .background(MaterialTheme.colorScheme.errorContainer, RoundedCornerShape(12.dp))
+            .padding(12.dp),
+    ) {
+        Text(title, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onErrorContainer)
+        Spacer(modifier = Modifier.height(4.dp))
+        Text(body, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onErrorContainer)
     }
 }
 

@@ -14,7 +14,6 @@ import com.filament.sense.domain.usecase.SetActiveSpoolUseCase
 import com.filament.sense.domain.usecase.SendManualReportUseCase
 import com.filament.sense.domain.usecase.SetBaselineUseCase
 import com.filament.sense.domain.usecase.SetThresholdsUseCase
-import com.filament.sense.domain.usecase.UpdateSpoolConfigUseCase
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -44,7 +43,6 @@ class SpoolDetailViewModel @Inject constructor(
     private val setBaseline: SetBaselineUseCase,
     private val sendManualReport: SendManualReportUseCase,
     private val setThresholds: SetThresholdsUseCase,
-    private val updateConfig: UpdateSpoolConfigUseCase,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(SpoolDetailUiState())
@@ -99,9 +97,10 @@ class SpoolDetailViewModel @Inject constructor(
 
     fun confirmSetActive() {
         val id = _state.value.spool?.id ?: return
+        _state.value = _state.value.copy(showSetActiveDialog = false)
         viewModelScope.launch {
-            setActiveSpool(id)
-            _state.value = _state.value.copy(showSetActiveDialog = false)
+            val outcome = setActiveSpool(id)
+            _state.value = _state.value.copy(snackbarMessage = outcome.text)
         }
     }
 
@@ -115,20 +114,24 @@ class SpoolDetailViewModel @Inject constructor(
             thresholdCritical = critical,
             thresholdEmpty = empty,
         )
-        viewModelScope.launch { setThresholds(warning, critical, empty) }
+        viewModelScope.launch {
+            val outcome = setThresholds(warning, critical, empty)
+            _state.value = _state.value.copy(snackbarMessage = outcome.text)
+        }
     }
 
     fun saveBaseline(id: Int) {
+        _state.value = _state.value.copy(snackbarMessage = "Зважую котушку…")
         viewModelScope.launch {
-            setBaseline(id)
-            _state.value = _state.value.copy(snackbarMessage = "Команду надіслано на пристрій")
+            val outcome = setBaseline(id)
+            _state.value = _state.value.copy(snackbarMessage = outcome.text)
         }
     }
 
     fun sendReport() {
         viewModelScope.launch {
-            sendManualReport()
-            _state.value = _state.value.copy(snackbarMessage = "Команду надіслано на пристрій")
+            val outcome = sendManualReport()
+            _state.value = _state.value.copy(snackbarMessage = outcome.text)
         }
     }
 
@@ -136,9 +139,5 @@ class SpoolDetailViewModel @Inject constructor(
         _state.value = _state.value.copy(snackbarMessage = null)
     }
 
-    fun updateSpoolConfig(id: Int, name: String, colorArgb: Int, nominalWeight: Int, baselineWeight: Float) {
-        viewModelScope.launch {
-            updateConfig(id, name, colorArgb, nominalWeight, baselineWeight)
-        }
-    }
+
 }

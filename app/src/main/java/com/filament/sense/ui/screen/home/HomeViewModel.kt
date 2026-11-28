@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.filament.sense.domain.model.DeviceState
 import com.filament.sense.domain.model.EnvData
+import com.filament.sense.domain.model.LinkIssue
 import com.filament.sense.domain.model.Measurement
 import com.filament.sense.domain.model.SpoolSlot
 import com.filament.sense.domain.repository.DeviceRepository
@@ -41,6 +42,8 @@ data class HomeUiState(
     val showReconnectCta: Boolean = false,
     /** true = є збережений MAC для прямого підключення */
     val hasLastMac: Boolean = false,
+    /** Connection works at radio level but cannot be used (pairing / old firmware). */
+    val linkIssue: LinkIssue = LinkIssue.NONE,
 )
 
 @HiltViewModel
@@ -69,6 +72,11 @@ class HomeViewModel @Inject constructor(
             startAutoConnect()
         }
 
+        viewModelScope.launch {
+            deviceRepo.linkIssue.collect { issue ->
+                _state.value = _state.value.copy(linkIssue = issue)
+            }
+        }
         viewModelScope.launch {
             spoolRepo.envData.collect { env ->
                 _state.value = _state.value.copy(envData = env)

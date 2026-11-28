@@ -11,6 +11,6 @@ class UpdateSpoolConfigUseCase @Inject constructor(
         name: String,
         colorArgb: Int,
         nominalWeight: Int,
-        baselineWeight: Float,
-    ) = spoolRepository.updateSpoolConfig(id, name, colorArgb, nominalWeight, baselineWeight)
+        coreWeight: Int?,
+    ) = spoolRepository.updateSpoolConfig(id, name, colorArgb, nominalWeight, coreWeight)
 }

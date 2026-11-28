@@ -1,5 +1,7 @@
 package com.filament.sense.ui.screen.spools
 
+import android.widget.Toast
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
@@ -26,8 +28,18 @@ fun SpoolEditScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
 
+    val context = LocalContext.current
     LaunchedEffect(viewModel) {
-        viewModel.navigateBack.collect { navController.popBackStack() }
+        viewModel.navigateBack.collect { message ->
+            Toast.makeText(context, message, Toast.LENGTH_LONG).show()
+            navController.popBackStack()
+        }
+    }
+    LaunchedEffect(viewModel) {
+        viewModel.deleted.collect { message ->
+            Toast.makeText(context, message, Toast.LENGTH_LONG).show()
+            navController.navigate("spools") { popUpTo("spools") { inclusive = true } }
+        }
     }
 
     SpoolFormScreen(
@@ -37,7 +49,7 @@ fun SpoolEditScreen(
         onNameChange = viewModel::onNameChange,
         onColorChange = viewModel::onColorChange,
         onNominalWeightChange = viewModel::onNominalWeightChange,
-        onBaselineWeightChange = viewModel::onBaselineWeightChange,
+        onCoreWeightChange = viewModel::onCoreWeightChange,
         onSave = { viewModel.save() },
         onBack = { navController.popBackStack() },
         onDelete = {
@@ -62,9 +74,6 @@ fun SpoolEditScreen(
                     onClick = {
                         showDeleteDialog = false
                         viewModel.delete()
-                        navController.navigate("spools") {
-                            popUpTo("spools") { inclusive = true }
-                        }
                     },
                 ) {
                     Text("Видалити")

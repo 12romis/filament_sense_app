@@ -9,18 +9,22 @@ import android.os.Environment
 import android.provider.MediaStore
 import android.util.Log
 import androidx.room.withTransaction
-import com.filament.sense.data.ble.BleDataParser
 import com.filament.sense.data.ble.BleManager
+import com.filament.sense.data.ble.BleResult
+import com.filament.sense.data.ble.protocol.CommandJson
 import com.filament.sense.data.local.AppDatabase
 import com.filament.sense.data.local.dao.MeasurementDao
 import com.filament.sense.data.local.dao.SpoolDao
 import com.filament.sense.data.local.entity.MeasurementEntity
 import com.filament.sense.data.local.entity.SpoolEntity
-import com.filament.sense.domain.model.ConfigData
+import com.filament.sense.domain.model.CommandOutcome
+import com.filament.sense.domain.model.DeviceSnapshot
+import com.filament.sense.domain.model.DeviceSpoolState
 import com.filament.sense.domain.model.DeviceState
 import com.filament.sense.domain.model.EnvData
 import com.filament.sense.domain.model.Measurement
 import com.filament.sense.domain.model.SpoolSlot
+import com.filament.sense.domain.repository.DeviceRepository
 import com.filament.sense.domain.repository.SpoolRepository
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineScope
@@ -29,11 +33,15 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
@@ -56,22 +64,14 @@ private const val BUCKET_8H_MS      = 8L  * 60 * 60 * 1000L  // розмір к�
 private const val COMPACT_AFTER_MS  = 24L * 60 * 60 * 1000L  // ущільнювати дані старші за 24 год
 const val HISTORY_WINDOW_MS         = 30L * 24 * 60 * 60 * 1000L // вікно для home-графіку (30 днів)
 
-private const val PREF_THRESHOLD_WARNING = "threshold_warning"
-private const val PREF_THRESHOLD_CRITICAL = "threshold_critical"
 private const val PREF_THRESHOLD_EMPTY = "threshold_empty"
-
-private data class BleSpoolData(
-    val remainingGrams: Float,
-    val grossWeightGrams: Float,
-    val hasFilament: Boolean,
-    val baselineWeight: Float,
-    val baselineTimestamp: Long?,
-    val syncTimestamp: Long,
-)
+private const val NEW_SPOOL_TIMEOUT_MS = 20_000L      // device waits up to 15 s for a stable reading
+private const val TELEMETRY_PERSIST_MS = 30_000L      // STATE comes up to 2 Hz; Room does not need that
 
 @Singleton
 class SpoolRepositoryImpl @Inject constructor(
     private val bleManager: BleManager,
+    private val deviceRepository: DeviceRepository,
     private val database: AppDatabase,
     private val spoolDao: SpoolDao,
     private val measurementDao: MeasurementDao,
@@ -81,157 +81,206 @@ class SpoolRepositoryImpl @Inject constructor(
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
-    override val envData: StateFlow<EnvData?> = bleManager.envData
-    override val configData: StateFlow<ConfigData?> = bleManager.configData
     override val deviceState: StateFlow<DeviceState> = bleManager.deviceState
 
-    // Live BLE дані для активної котушки (null = немає підключення)
-    private val _liveBleData = MutableStateFlow<BleSpoolData?>(null)
+    // Environment is independent of the spool now (contract v2 STATE).
+    override val envData: StateFlow<EnvData?> = bleManager.snapshot
+        .map { it?.env }
+        .stateIn(scope, SharingStarted.Eagerly, null)
 
-    // DB — джерело правди; BLE live дані накладаються на активну котушку
+    // Room = catalogue; the STATE packet overlays the spool whose id the device tracks.
     override val spools: Flow<List<SpoolSlot>> =
-        spoolDao.getAllSpools().combine(_liveBleData) { entities, live ->
+        spoolDao.getAllSpools().combine(bleManager.snapshot) { entities, snap ->
             entities.map { entity ->
                 val domain = entity.toDomain()
-                if (entity.isActive && live != null) {
-                    domain.copy(
-                        remainingGrams = live.remainingGrams,
-                        grossWeightGrams = live.grossWeightGrams,
-                        hasFilament = live.hasFilament,
-                        baselineWeight = live.baselineWeight,
-                        baselineTimestamp = live.baselineTimestamp,
-                        syncTimestamp = live.syncTimestamp,
-                    )
-                } else domain
+                if (snap != null && snap.spoolId == entity.id.toLong()) domain.withLive(snap) else domain
             }
         }
 
-    private val _thresholds = MutableStateFlow(
-        Triple(
-            prefs.getInt(PREF_THRESHOLD_WARNING, 500),
-            prefs.getInt(PREF_THRESHOLD_CRITICAL, 100),
-            prefs.getInt(PREF_THRESHOLD_EMPTY, 10),
-        )
-    )
+    private val _thresholds = MutableStateFlow(Triple(300, 100, prefs.getInt(PREF_THRESHOLD_EMPTY, 10)))
     override val thresholds: StateFlow<Triple<Int, Int, Int>> = _thresholds.asStateFlow()
 
+    private var lastPersistMs = 0L
+    private var lastPersistedBaseline: Float? = null
+
     init {
+        // Warning / critical thresholds live on the device.
         scope.launch {
-            bleManager.spoolUpdates.collect { update ->
-                // grossWeightGrams == 0 означає неготовність GATT (ESP32 ще не виміряв
-                // після reconnect). Ігноруємо такі пакети щоб не затирати валідні дані.
-                if (update.grossWeightGrams <= 0f) return@collect
-                val syncTs = System.currentTimeMillis()
-                _liveBleData.value = BleSpoolData(
-                    remainingGrams = update.remainingGrams,
-                    grossWeightGrams = update.grossWeightGrams,
-                    hasFilament = update.hasFilament,
-                    baselineWeight = update.baselineWeight,
-                    baselineTimestamp = update.baselineTimestamp,
-                    syncTimestamp = syncTs,
-                )
-                // Зберігаємо телеметрію в БД — щоб дані не зникали після зміни активної котушки
-                spoolDao.updateActiveTelemetry(
-                    grossWeight = update.grossWeightGrams,
-                    remaining = update.remainingGrams,
-                    hasFilament = update.hasFilament,
-                    syncTs = syncTs,
-                    baselineTs = update.baselineTimestamp,
-                )
+            deviceRepository.config.filterNotNull().collect { cfg ->
+                _thresholds.value = Triple(cfg.warnGrams, cfg.critGrams, _thresholds.value.third)
             }
         }
 
-        // Без з'єднання live-даних немає: інакше цикл нижче писав би в історію останнє
-        // отримане значення, доки живий процес (рівні лінії на графіках).
+        // Bind the device's spool to the catalogue once per change of (spool id, state).
         scope.launch {
-            bleManager.deviceState.collect { state ->
-                if (state == DeviceState.DISCONNECTED || state == DeviceState.SCANNING) {
-                    _liveBleData.value = null
-                }
-            }
+            bleManager.snapshot.filterNotNull()
+                .map { it.spoolId to it.spoolState }
+                .distinctUntilChanged()
+                .collect { bindDeviceSpool(bleManager.snapshot.value ?: return@collect) }
+        }
+
+        // Persist telemetry of the tracked spool (fixes R4: baseline now follows the device).
+        scope.launch {
+            bleManager.snapshot.filterNotNull().collect { snap -> persistTelemetry(snap) }
         }
 
         scope.launch {
             while (true) {
                 delay(MEASUREMENT_INTERVAL_MS)
-                val live = _liveBleData.value ?: continue
-                // Прошивка шле вагу щохвилини; старіші дані — це вже не поточний вимір.
-                if (System.currentTimeMillis() - live.syncTimestamp > MEASUREMENT_INTERVAL_MS) continue
-                val active = spoolDao.getActiveSpool() ?: continue
-                val env = envData.value
+                val snap = bleManager.snapshot.value ?: continue
+                // STATE comes at least once a minute; anything older is not a current reading.
+                if (System.currentTimeMillis() - snap.receivedAtMs > MEASUREMENT_INTERVAL_MS) continue
+                val remaining = snap.remainingGrams ?: continue
+                if (snap.spoolState != DeviceSpoolState.ACTIVE || snap.spoolId > Int.MAX_VALUE) continue
+                val spoolId = snap.spoolId.toInt()
+                if (spoolDao.getById(spoolId) == null) continue
                 measurementDao.insert(
                     MeasurementEntity(
-                        spoolId = active.id,
-                        remainingGrams = live.remainingGrams,
-                        temperature = env?.temperature,
-                        humidity = env?.humidity,
+                        spoolId = spoolId,
+                        remainingGrams = remaining,
+                        temperature = snap.env?.temperature,
+                        humidity = snap.env?.humidity,
                     )
                 )
-                measurementDao.trimSpoolToLimit(active.id, MEASUREMENTS_PER_SPOOL)
-                // Ущільнення тут-таки (не окремим 8-год таймером): якщо процес довго
-                // не жив (наприклад, кілька днів без BLE-підключення), окремий цикл
-                // з delay(8h) міг би так ніколи й не спрацювати — а raw-записи тим часом
-                // накопичувались би і trimSpoolToLimit(1000) з'їдав би історію набагато
-                // швидше за очікувані ~30 днів.
+                measurementDao.trimSpoolToLimit(spoolId, MEASUREMENTS_PER_SPOOL)
+                // Ущільнення тут-таки: окремий 8-годинний таймер міг би не спрацювати,
+                // якщо процес довго не жив.
                 compactAllSpools()
             }
         }
 
-        // Одноразовий прохід одразу при старті — покриває випадок, коли попередній
-        // процес застосунку помер (наприклад, після 2 днів без підключення) і ущільнення
-        // не встигало відбутись раніше.
+        // Одноразовий прохід одразу при старті — на випадок, якщо попередній процес помер
+        // до ущільнення.
         scope.launch { compactAllSpools() }
     }
 
-    /** Для даних старших за 24 год залишає лише один запис на 8-год кошик (на котушку). */
-    private suspend fun compactAllSpools() {
-        val cutoff = System.currentTimeMillis() - COMPACT_AFTER_MS
-        spoolDao.getAllSpools().first().forEach { entity ->
-            measurementDao.compactOldMeasurements(entity.id, cutoff, BUCKET_8H_MS)
-        }
+    private fun SpoolSlot.withLive(snap: DeviceSnapshot) = copy(
+        remainingGrams = snap.remainingGrams ?: remainingGrams,
+        remainingToleranceGrams = snap.toleranceGrams,
+        grossWeightGrams = snap.grossGrams ?: grossWeightGrams,
+        baselineWeight = snap.baselineGrams ?: baselineWeight,
+        baselineTimestamp = snap.baselineTimestampMs ?: baselineTimestamp,
+        hasFilament = snap.spoolState == DeviceSpoolState.ACTIVE,
+        syncTimestamp = snap.receivedAtMs,
+        deviceState = snap.spoolState,
+    )
+
+    private suspend fun persistTelemetry(snap: DeviceSnapshot) {
+        if (snap.spoolId == 0L || snap.spoolId > Int.MAX_VALUE) return
+        val gross = snap.grossGrams ?: return
+        val remaining = snap.remainingGrams ?: return
+        val baseline = snap.baselineGrams ?: return
+        val now = snap.receivedAtMs
+        val baselineChanged = lastPersistedBaseline?.let { kotlin.math.abs(it - baseline) > 0.5f } ?: true
+        if (!baselineChanged && now - lastPersistMs < TELEMETRY_PERSIST_MS) return
+        lastPersistMs = now
+        lastPersistedBaseline = baseline
+        spoolDao.updateTelemetry(
+            id = snap.spoolId.toInt(),
+            baseline = baseline,
+            grossWeight = gross,
+            remaining = remaining,
+            hasFilament = snap.spoolState == DeviceSpoolState.ACTIVE,
+            syncTs = now,
+            baselineTs = snap.baselineTimestampMs,
+        )
     }
 
-    override suspend fun setActiveSpool(id: Int) {
+    private suspend fun bindDeviceSpool(snap: DeviceSnapshot) {
         val entities = spoolDao.getAllSpools().first()
-        entities.forEach { entity ->
-            spoolDao.upsert(entity.copy(isActive = entity.id == id))
+        val active = entities.firstOrNull { it.isActive }
+        when (val action = decideBinding(snap.spoolId, snap.spoolState, active?.id, entities.map { it.id }.toSet())) {
+            BindingAction.None -> Unit
+            is BindingAction.MarkActive -> {
+                Log.i(TAG, "device tracks spool ${action.spoolId}: marking it active")
+                spoolDao.setOnlyActive(action.spoolId)
+            }
+            is BindingAction.BindLegacy -> {
+                val entity = entities.first { it.id == action.appSpoolId }
+                val baseline = snap.baselineGrams ?: return
+                Log.i(TAG, "binding the migrated Arduino spool to \"${entity.name}\"")
+                val r = bleManager.command("activate_spool", activateArgs(entity, baseline, snap.baselineTimestampMs))
+                if (r is BleResult.Ok) spoolDao.updateBaseline(entity.id, baseline, snap.baselineTimestampMs)
+            }
+            BindingAction.UnknownOnDevice ->
+                Log.w(TAG, "device tracks spool ${snap.spoolId} that the app does not know")
         }
-        val target = entities.find { it.id == id } ?: return
-        bleManager.sendCommand(BleDataParser.buildSetNameCmd(0, target.name))
-        bleManager.sendCommand(BleDataParser.buildSetTareCmd(0, target.baselineWeight, target.nominalWeightGrams))
     }
 
-    override suspend fun saveBaseline(id: Int) {
-        bleManager.sendCommand(BleDataParser.buildSaveBaselineCmd(0))
-    }
+    private fun spoolArgs(entity: SpoolEntity): JSONObject = JSONObject()
+        .put("spool_id", entity.id)
+        .put("name", CommandJson.utf8Prefix(entity.name))
+        .put("nominal", entity.nominalWeightGrams)
+        .apply { entity.coreWeightGrams?.let { put("core", it) } }
 
-    override suspend fun setMqttHost(host: String) {
-        bleManager.writeConfig(BleDataParser.buildSetMqttHostJson(host))
-    }
+    private fun activateArgs(entity: SpoolEntity, baseline: Float, baselineTsMs: Long?): JSONObject =
+        spoolArgs(entity)
+            .put("baseline", baseline.toDouble())
+            .put("baseline_ts", (baselineTsMs ?: 0L) / 1000L)
 
-    override suspend fun sendManualReport() {
-        bleManager.sendCommand(BleDataParser.buildManualReportCmd())
+    /** new_spool: the device takes a fresh stable reading as the baseline. */
+    private suspend fun registerSpool(entity: SpoolEntity): CommandOutcome {
+        return when (val r = bleManager.command("new_spool", spoolArgs(entity), NEW_SPOOL_TIMEOUT_MS)) {
+            is BleResult.Ok -> {
+                val gross = r.res.optDouble("gross", 0.0).toFloat()
+                val ts = r.res.optLong("baseline_ts", 0L).takeIf { it > 0 }?.times(1000L)
+                database.withTransaction {
+                    spoolDao.updateBaseline(entity.id, gross, ts)
+                    spoolDao.setOnlyActive(entity.id)
+                }
+                val implied = r.res.optDouble("implied_core", 0.0).toInt()
+                if (r.res.optBoolean("plausible", true)) {
+                    CommandOutcome.Success("Котушку зареєстровано: ${gross.toInt()} г на вагах")
+                } else {
+                    CommandOutcome.Success(
+                        "Зареєстровано, але схоже на помилку: вага котушки виходить $implied г. " +
+                            "Перевір номінал, чи котушка повністю на платформі і калібрування ваг"
+                    )
+                }
+            }
+            is BleResult.Error -> r.toOutcome("")
+        }
     }
 
     override suspend fun createSpool(
         name: String,
         colorArgb: Int,
         nominalWeight: Int,
-        baselineWeight: Float,
-    ) {
-        spoolDao.upsert(
+        coreWeight: Int?,
+        registerOnDevice: Boolean,
+    ): CommandOutcome {
+        val id = spoolDao.insert(
             SpoolEntity(
                 id = 0,
                 name = name,
                 colorArgb = colorArgb,
                 nominalWeightGrams = nominalWeight,
-                baselineWeight = baselineWeight,
+                coreWeightGrams = coreWeight,
                 startDate = System.currentTimeMillis(),
             )
-        )
-        bleManager.sendCommand(BleDataParser.buildSetNameCmd(0, name))
-        bleManager.sendCommand(BleDataParser.buildSetTareCmd(0, baselineWeight, nominalWeight))
+        ).toInt()
         autoBackupSpools()
+        if (!registerOnDevice) return CommandOutcome.Success("Котушку збережено")
+        val entity = spoolDao.getById(id) ?: return CommandOutcome.Failure("internal", "Котушку не знайдено")
+        val outcome = registerSpool(entity)
+        return if (outcome.isSuccess) outcome
+        else CommandOutcome.Failure("not_registered", "Котушку збережено, але не зареєстровано: ${outcome.text}")
+    }
+
+    override suspend fun setActiveSpool(id: Int): CommandOutcome {
+        val entity = spoolDao.getById(id) ?: return CommandOutcome.Failure("internal", "Котушку не знайдено")
+        if (entity.baselineWeight <= 0f) return registerSpool(entity)  // never weighed yet
+        val r = bleManager.command(
+            "activate_spool",
+            activateArgs(entity, entity.baselineWeight, entity.baselineTimestamp),
+        )
+        if (r is BleResult.Ok) spoolDao.setOnlyActive(id)
+        return r.toOutcome("«${entity.name}» тепер активна")
+    }
+
+    override suspend fun saveBaseline(id: Int): CommandOutcome {
+        val entity = spoolDao.getById(id) ?: return CommandOutcome.Failure("internal", "Котушку не знайдено")
+        return registerSpool(entity)
     }
 
     override suspend fun updateSpoolConfig(
@@ -239,43 +288,53 @@ class SpoolRepositoryImpl @Inject constructor(
         name: String,
         colorArgb: Int,
         nominalWeight: Int,
-        baselineWeight: Float,
-    ) {
-        val existing = spoolDao.getById(id)
+        coreWeight: Int?,
+    ): CommandOutcome {
+        val existing = spoolDao.getById(id) ?: return CommandOutcome.Failure("internal", "Котушку не знайдено")
         spoolDao.upsert(
-            SpoolEntity(
-                id = id,
+            existing.copy(
                 name = name,
                 colorArgb = colorArgb,
                 nominalWeightGrams = nominalWeight,
-                baselineWeight = baselineWeight,
-                isActive = existing?.isActive ?: false,
-                startDate = existing?.startDate ?: System.currentTimeMillis(),
-                grossWeightGrams = existing?.grossWeightGrams ?: 0f,
-                remainingGrams = existing?.remainingGrams ?: 0f,
-                hasFilament = existing?.hasFilament ?: false,
-                syncTimestamp = existing?.syncTimestamp,
-                baselineTimestamp = existing?.baselineTimestamp,
+                coreWeightGrams = coreWeight,
             )
         )
-        bleManager.sendCommand(BleDataParser.buildSetNameCmd(0, name))
-        bleManager.sendCommand(BleDataParser.buildSetTareCmd(0, baselineWeight, nominalWeight))
         autoBackupSpools()
+        // Only the spool the device tracks is updated there (fixes R3).
+        val tracked = bleManager.snapshot.value?.spoolId == id.toLong()
+        if (!tracked) return CommandOutcome.Success("Котушку збережено")
+        val args = JSONObject()
+            .put("spool_id", id)
+            .put("name", CommandJson.utf8Prefix(name))
+            .put("nominal", nominalWeight)
+            .put("core", coreWeight ?: 0)  // 0 clears a known core on the device
+        return bleManager.command("update_spool", args).toOutcome("Котушку збережено і оновлено на пристрої")
     }
 
-    override suspend fun deleteSpool(id: Int) {
+    override suspend fun deleteSpool(id: Int): CommandOutcome {
+        if (bleManager.snapshot.value?.spoolId == id.toLong()) {
+            val r = bleManager.command("archive_spool", JSONObject().put("spool_id", id))
+            if (r is BleResult.Error) return r.toOutcome("")
+        }
         spoolDao.deleteById(id)
         autoBackupSpools()
+        return CommandOutcome.Success("Котушку видалено")
     }
 
-    override suspend fun setThresholds(warning: Int, critical: Int, empty: Int) {
-        prefs.edit()
-            .putInt(PREF_THRESHOLD_WARNING, warning)
-            .putInt(PREF_THRESHOLD_CRITICAL, critical)
-            .putInt(PREF_THRESHOLD_EMPTY, empty)
-            .apply()
-        _thresholds.value = Triple(warning, critical, empty)
-        bleManager.sendCommand(BleDataParser.buildSetThresholdCmd(warning, critical, empty))
+    override suspend fun setThresholds(warning: Int, critical: Int, empty: Int): CommandOutcome {
+        prefs.edit().putInt(PREF_THRESHOLD_EMPTY, empty).apply()
+        _thresholds.value = _thresholds.value.copy(third = empty)
+        return deviceRepository.setAlertThresholds(warning, critical)
+    }
+
+    override suspend fun sendManualReport(): CommandOutcome = deviceRepository.sendManualReport()
+
+    /** Для даних старших за 24 год залишає лише один запис на 8-год кошик (на котушку). */
+    private suspend fun compactAllSpools() {
+        val cutoff = System.currentTimeMillis() - COMPACT_AFTER_MS
+        spoolDao.getAllSpools().first().forEach { entity ->
+            measurementDao.compactOldMeasurements(entity.id, cutoff, BUCKET_8H_MS)
+        }
     }
 
     override suspend fun exportSpoolsJson(): String {
@@ -296,6 +355,7 @@ class SpoolRepositoryImpl @Inject constructor(
                     put("hasFilament", e.hasFilament)
                     put("syncTimestamp", e.syncTimestamp ?: JSONObject.NULL)
                     put("baselineTimestamp", e.baselineTimestamp ?: JSONObject.NULL)
+                    put("coreWeightGrams", e.coreWeightGrams ?: JSONObject.NULL)
                 }
             )
         }
@@ -330,6 +390,8 @@ class SpoolRepositoryImpl @Inject constructor(
                 hasFilament = o.optBoolean("hasFilament", false),
                 syncTimestamp = if (o.isNull("syncTimestamp")) null else o.optLong("syncTimestamp"),
                 baselineTimestamp = if (o.isNull("baselineTimestamp")) null else o.optLong("baselineTimestamp"),
+                coreWeightGrams = if (!o.has("coreWeightGrams") || o.isNull("coreWeightGrams")) null
+                                  else o.optInt("coreWeightGrams"),
             )
         }
 
@@ -441,6 +503,7 @@ class SpoolRepositoryImpl @Inject constructor(
         hasFilament = hasFilament,
         syncTimestamp = syncTimestamp,
         baselineTimestamp = baselineTimestamp,
+        coreWeightGrams = coreWeightGrams,
     )
 
     private fun MeasurementEntity.toDomain() = Measurement(

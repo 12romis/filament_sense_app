@@ -1,6 +1,7 @@
 package com.filament.sense.data.local.dao
 
 import androidx.room.Dao
+import androidx.room.Insert
 import androidx.room.Query
 import androidx.room.Upsert
 import com.filament.sense.data.local.entity.SpoolEntity
@@ -21,6 +22,16 @@ interface SpoolDao {
     @Upsert
     suspend fun upsert(spool: SpoolEntity)
 
+    @Insert
+    suspend fun insert(spool: SpoolEntity): Long
+
+    /** Робить активною лише котушку [id] (або жодну, якщо такої немає). */
+    @Query("UPDATE spools SET isActive = (id = :id)")
+    suspend fun setOnlyActive(id: Int)
+
+    @Query("UPDATE spools SET baselineWeight = :baseline, baselineTimestamp = :baselineTs WHERE id = :id")
+    suspend fun updateBaseline(id: Int, baseline: Float, baselineTs: Long?)
+
     @Upsert
     suspend fun upsertAll(spools: List<SpoolEntity>)
 
@@ -40,10 +51,13 @@ interface SpoolDao {
             remainingGrams   = :remaining,
             hasFilament      = :hasFilament,
             syncTimestamp    = :syncTs,
-            baselineTimestamp = :baselineTs
-        WHERE isActive = 1
+            baselineTimestamp = :baselineTs,
+            baselineWeight    = :baseline
+        WHERE id = :id
     """)
-    suspend fun updateActiveTelemetry(
+    suspend fun updateTelemetry(
+        id: Int,
+        baseline: Float,
         grossWeight: Float,
         remaining: Float,
         hasFilament: Boolean,

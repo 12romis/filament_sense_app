@@ -25,4 +25,6 @@ data class SpoolEntity(
     val hasFilament: Boolean = false,
     val syncTimestamp: Long? = null,
     val baselineTimestamp: Long? = null,
+    /** Вага порожньої котушки, якщо відома (етикетка, рефіл); null — рахуємо від номіналу. */
+    val coreWeightGrams: Int? = null,
 )

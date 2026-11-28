@@ -1,37 +1,64 @@
 package com.filament.sense.data.ble
 
+import android.bluetooth.BluetoothGattCharacteristic
 import android.bluetooth.BluetoothManager
 import android.content.Context
 import android.content.SharedPreferences
 import android.os.Handler
 import android.os.Looper
-import com.filament.sense.domain.model.ConfigData
+import android.util.Log
+import com.filament.sense.data.ble.protocol.CommandJson
+import com.filament.sense.data.ble.protocol.DeviceMessage
+import com.filament.sense.data.ble.protocol.EvtReassembler
+import com.filament.sense.data.ble.protocol.StateCodec
+import com.filament.sense.domain.model.DeviceEvent
+import com.filament.sense.domain.model.DeviceSnapshot
 import com.filament.sense.domain.model.DeviceState
-import com.filament.sense.domain.model.EnvData
+import com.filament.sense.domain.model.LinkIssue
 import com.filament.sense.domain.model.PrinterStatus
-import com.filament.sense.domain.model.SpoolSlot
 import com.welie.blessed.BluetoothCentralManager
 import com.welie.blessed.BluetoothCentralManagerCallback
 import com.welie.blessed.BluetoothPeripheral
 import com.welie.blessed.BluetoothPeripheralCallback
+import com.welie.blessed.BondState
+import com.welie.blessed.ConnectionPriority
 import com.welie.blessed.GattStatus
 import com.welie.blessed.HciStatus
 import com.welie.blessed.ScanFailure
 import com.welie.blessed.WriteType
-import android.util.Log
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.withTimeoutOrNull
+import org.json.JSONObject
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
 import javax.inject.Inject
 import javax.inject.Singleton
 
+private const val TAG = "BleManager"
 private const val PREF_LAST_MAC = "last_connected_mac"
 private const val PREF_LAST_NAME = "last_connected_name"
+private const val REQUESTED_MTU = 247
 
+/** Raw command answer; repositories translate it into [com.filament.sense.domain.model.CommandOutcome]. */
+sealed interface BleResult {
+    data class Ok(val res: JSONObject) : BleResult
+    data class Error(val code: String, val message: String) : BleResult
+}
+
+/**
+ * BLE central for contract v2 (filament_sense/docs/shared/02_ble_contract_v2.md).
+ *
+ * Session setup after connect: v2 service check → MTU 247 → bond (LE Secure Connections;
+ * the device accepts new bonds only inside its pairing window) → notifications EVT, STATE,
+ * PRINTER → STATE read (proves encryption) → [DeviceState.CONNECTED].
+ */
 @Singleton
 class BleManager @Inject constructor(
     @ApplicationContext private val context: Context,
@@ -46,14 +73,20 @@ class BleManager @Inject constructor(
     private val _deviceName = MutableStateFlow("")
     val deviceName: StateFlow<String> = _deviceName.asStateFlow()
 
-    private val _spoolUpdates = MutableSharedFlow<SpoolSlot>(replay = 1)
-    val spoolUpdates: SharedFlow<SpoolSlot> = _spoolUpdates.asSharedFlow()
+    private val _snapshot = MutableStateFlow<DeviceSnapshot?>(null)
+    val snapshot: StateFlow<DeviceSnapshot?> = _snapshot.asStateFlow()
 
-    private val _envData = MutableStateFlow<EnvData?>(null)
-    val envData: StateFlow<EnvData?> = _envData.asStateFlow()
+    private val _printerStatus = MutableStateFlow<PrinterStatus?>(null)
+    val printerStatus: StateFlow<PrinterStatus?> = _printerStatus.asStateFlow()
 
-    private val _configData = MutableStateFlow<ConfigData?>(null)
-    val configData: StateFlow<ConfigData?> = _configData.asStateFlow()
+    private val _events = MutableSharedFlow<DeviceEvent>(extraBufferCapacity = 32)
+    val events: SharedFlow<DeviceEvent> = _events.asSharedFlow()
+
+    private val _linkIssue = MutableStateFlow(LinkIssue.NONE)
+    val linkIssue: StateFlow<LinkIssue> = _linkIssue.asStateFlow()
+
+    private val _firmwareVersion = MutableStateFlow<String?>(null)
+    val firmwareVersion: StateFlow<String?> = _firmwareVersion.asStateFlow()
 
     data class ScanEvent(val peripheral: BluetoothPeripheral, val isFilamentSense: Boolean)
 
@@ -66,12 +99,6 @@ class BleManager @Inject constructor(
     private val _debugInfo = MutableStateFlow("idle")
     val debugInfo: StateFlow<String> = _debugInfo.asStateFlow()
 
-    private val _printerStatus = MutableStateFlow<PrinterStatus?>(null)
-    val printerStatus: StateFlow<PrinterStatus?> = _printerStatus.asStateFlow()
-
-    private val _filesList = MutableStateFlow<List<String>>(emptyList())
-    val filesList: StateFlow<List<String>> = _filesList.asStateFlow()
-
     val lastConnectedMac: String?
         get() = prefs.getString(PREF_LAST_MAC, null)
 
@@ -83,58 +110,111 @@ class BleManager @Inject constructor(
 
     private var connectedPeripheral: BluetoothPeripheral? = null
     private var connectingPeripheral: BluetoothPeripheral? = null
+    private val reassembler = EvtReassembler()
+    private val pending = ConcurrentHashMap<Int, CompletableDeferred<BleResult>>()
+    private val seq = AtomicInteger(0)
+
+    /** Set when a bond was just created in this connection: an immediate drop means rejection. */
+    private var bondedThisSession = false
 
     private val peripheralCallback = object : BluetoothPeripheralCallback() {
 
         override fun onServicesDiscovered(peripheral: BluetoothPeripheral) {
-            val cmdChar = peripheral.getCharacteristic(GattConstants.SERVICE_UUID, GattConstants.CMD_UUID)
-            Log.d("BleManager", "onServicesDiscovered: cmdChar=$cmdChar props=${cmdChar?.properties}")
-            // MTU negotiation must complete before writes — CONNECTED state moves to onMtuChanged
-            peripheral.requestMtu(512)
-            peripheral.setNotify(GattConstants.SERVICE_UUID, GattConstants.SPOOL_DATA_UUID, true)
-            peripheral.setNotify(GattConstants.SERVICE_UUID, GattConstants.ENV_DATA_UUID, true)
-            peripheral.setNotify(GattConstants.SERVICE_UUID, GattConstants.PRINTER_STATUS_UUID, true)
-            peripheral.setNotify(GattConstants.SERVICE_UUID, GattConstants.FILES_LIST_UUID, true)
-            peripheral.readCharacteristic(GattConstants.SERVICE_UUID, GattConstants.CONFIG_UUID)
-            // Позачергове читання поточного стану одразу після підключення —
-            // нотифікації приходять лише при зміні, тому без цього дані
-            // з'являються із затримкою або не з'являються взагалі.
-            peripheral.readCharacteristic(GattConstants.SERVICE_UUID, GattConstants.SPOOL_DATA_UUID)
-            peripheral.readCharacteristic(GattConstants.SERVICE_UUID, GattConstants.ENV_DATA_UUID)
+            if (peripheral.getService(GattConstants.SERVICE_UUID) == null) {
+                Log.w(TAG, "no contract v2 service: old firmware or another device")
+                _linkIssue.value = LinkIssue.PROTOCOL_MISMATCH
+                central.cancelConnection(peripheral)
+                return
+            }
+            peripheral.requestConnectionPriority(ConnectionPriority.HIGH)
+            peripheral.requestMtu(REQUESTED_MTU)
+            if (peripheral.bondState == BondState.BONDED) {
+                startSession(peripheral)
+            } else {
+                Log.d(TAG, "not bonded yet, creating bond")
+                peripheral.createBond()
+            }
         }
 
-        override fun onMtuChanged(peripheral: BluetoothPeripheral, mtu: Int, status: GattStatus) {
-            Log.d("BleManager", "MTU changed: mtu=$mtu status=$status")
-            _deviceState.value = DeviceState.CONNECTED
+        override fun onBondingSucceeded(peripheral: BluetoothPeripheral) {
+            Log.d(TAG, "bonding succeeded")
+            bondedThisSession = true
+            startSession(peripheral)
         }
+
+        override fun onBondingFailed(peripheral: BluetoothPeripheral) {
+            Log.w(TAG, "bonding failed")
+            _linkIssue.value = LinkIssue.PAIRING_REQUIRED
+            central.cancelConnection(peripheral)
+        }
+
+        override fun onBondLost(peripheral: BluetoothPeripheral) {
+            // Device was factory-reset or replaced the bond: pair again inside the window.
+            Log.w(TAG, "bond lost")
+            _linkIssue.value = LinkIssue.PAIRING_REQUIRED
+        }
+
         override fun onCharacteristicUpdate(
             peripheral: BluetoothPeripheral,
             value: ByteArray,
-            characteristic: android.bluetooth.BluetoothGattCharacteristic,
+            characteristic: BluetoothGattCharacteristic,
             status: GattStatus,
         ) {
-            if (status != GattStatus.SUCCESS) return
-            when (characteristic.uuid) {
-                GattConstants.SPOOL_DATA_UUID -> {
-                    _spoolUpdates.tryEmit(BleDataParser.parseSpoolData(value))
+            if (status != GattStatus.SUCCESS) {
+                if (status == GattStatus.INSUFFICIENT_AUTHENTICATION || status == GattStatus.INSUFFICIENT_ENCRYPTION) {
+                    _linkIssue.value = LinkIssue.PAIRING_REQUIRED
                 }
-                GattConstants.ENV_DATA_UUID -> {
-                    val env = BleDataParser.parseEnvData(value)
-                    // Ігноруємо пакет із нульовими значеннями (GATT ще не готовий)
-                    if (env != null && (env.temperature != 0f || env.humidity != 0f)) {
-                        _envData.value = env
+                Log.w(TAG, "read ${characteristic.uuid} failed: $status")
+                return
+            }
+            when (characteristic.uuid) {
+                GattConstants.STATE_UUID -> StateCodec.decode(value)?.let { snap ->
+                    _snapshot.value = snap
+                    if (_deviceState.value == DeviceState.CONNECTING) {
+                        // Encrypted read succeeded: the session is usable.
+                        _linkIssue.value = LinkIssue.NONE
+                        _deviceState.value = DeviceState.CONNECTED
+                        peripheral.requestConnectionPriority(ConnectionPriority.BALANCED)
                     }
                 }
-                GattConstants.CONFIG_UUID -> {
-                    _configData.value = BleDataParser.parseConfig(value)
-                }
-                GattConstants.PRINTER_STATUS_UUID -> {
-                    BleDataParser.parsePrinterStatus(value)?.let { _printerStatus.value = it }
-                }
-                GattConstants.FILES_LIST_UUID -> {
-                    _filesList.value = BleDataParser.parseFilesList(value)
+                GattConstants.PRINTER_UUID -> BleDataParser.parsePrinterStatus(value)?.let { _printerStatus.value = it }
+                GattConstants.EVT_UUID -> reassembler.push(value)?.let(::onMessage)
+                GattConstants.DIS_FIRMWARE_REV_UUID -> _firmwareVersion.value = value.toString(Charsets.UTF_8)
+                GattConstants.DIS_SOFTWARE_REV_UUID -> {
+                    val rev = value.toString(Charsets.UTF_8)
+                    if (!rev.contains("proto=${GattConstants.PROTOCOL_VERSION}")) {
+                        Log.w(TAG, "unsupported protocol: $rev")
+                        _linkIssue.value = LinkIssue.PROTOCOL_MISMATCH
+                        central.cancelConnection(peripheral)
+                    }
                 }
             }
+        }
+
+        override fun onMtuChanged(peripheral: BluetoothPeripheral, mtu: Int, status: GattStatus) {
+            Log.d(TAG, "MTU changed: mtu=$mtu status=$status")
+        }
+    }
+
+    private fun startSession(peripheral: BluetoothPeripheral) {
+        // EVT first so that no command answer can be missed (contract v2 §9).
+        peripheral.setNotify(GattConstants.SERVICE_UUID, GattConstants.EVT_UUID, true)
+        peripheral.setNotify(GattConstants.SERVICE_UUID, GattConstants.STATE_UUID, true)
+        peripheral.setNotify(GattConstants.SERVICE_UUID, GattConstants.PRINTER_UUID, true)
+        peripheral.readCharacteristic(GattConstants.DIS_SERVICE_UUID, GattConstants.DIS_SOFTWARE_REV_UUID)
+        peripheral.readCharacteristic(GattConstants.DIS_SERVICE_UUID, GattConstants.DIS_FIRMWARE_REV_UUID)
+        // Encrypted read: triggers pairing if the phone is not bonded and moves us to CONNECTED.
+        peripheral.readCharacteristic(GattConstants.SERVICE_UUID, GattConstants.STATE_UUID)
+        peripheral.readCharacteristic(GattConstants.SERVICE_UUID, GattConstants.PRINTER_UUID)
+    }
+
+    private fun onMessage(text: String) {
+        when (val msg = DeviceMessage.parse(text)) {
+            is DeviceMessage.Response -> pending.remove(msg.seq)?.complete(
+                if (msg.ok) BleResult.Ok(msg.res) else BleResult.Error(msg.err, msg.msg)
+            ) ?: Log.d(TAG, "late or unknown response seq=${msg.seq}")
+            is DeviceMessage.Event -> _events.tryEmit(BleDataParser.parseEvent(msg))
+            null -> Log.w(TAG, "unparsable EVT message: $text")
         }
     }
 
@@ -142,6 +222,7 @@ class BleManager @Inject constructor(
 
         override fun onConnectedPeripheral(peripheral: BluetoothPeripheral) {
             wasManualDisconnect = false
+            bondedThisSession = false
             connectingPeripheral = null
             connectedPeripheral = peripheral
             val peripheralName = peripheral.name
@@ -157,14 +238,24 @@ class BleManager @Inject constructor(
         }
 
         override fun onDisconnectedPeripheral(peripheral: BluetoothPeripheral, status: HciStatus) {
+            Log.d(TAG, "disconnected: $status")
+            // The device drops a freshly created bond outside its pairing window
+            // (AUTHENTICATION_FAILURE) or no longer knows our keys (PIN_OR_KEY_MISSING).
+            // Forget the phone-side bond so the next attempt pairs from scratch.
+            if (status == HciStatus.AUTHENTICATION_FAILURE || status == HciStatus.PIN_OR_KEY_MISSING ||
+                (bondedThisSession && _deviceState.value == DeviceState.CONNECTING)
+            ) {
+                _linkIssue.value = LinkIssue.PAIRING_REQUIRED
+                central.removeBond(peripheral.address)
+            }
             connectingPeripheral = null
             connectedPeripheral = null
             if (_deviceState.value != DeviceState.SCANNING) {
                 _deviceState.value = DeviceState.DISCONNECTED
             }
-            _envData.value = null
+            _snapshot.value = null
             _printerStatus.value = null
-            _filesList.value = emptyList()
+            failPending("not_connected", "з'єднання розірвано")
         }
 
         override fun onDiscoveredPeripheral(
@@ -187,6 +278,11 @@ class BleManager @Inject constructor(
 
     private val central: BluetoothCentralManager by lazy {
         BluetoothCentralManager(context, centralCallback, Handler(Looper.getMainLooper()))
+    }
+
+    private fun failPending(code: String, message: String) {
+        val all = pending.keys.toList()
+        all.forEach { pending.remove(it)?.complete(BleResult.Error(code, message)) }
     }
 
     // ── Public API ───────────────────────────────────────────────────────────
@@ -218,19 +314,18 @@ class BleManager @Inject constructor(
 
     fun connect(peripheral: BluetoothPeripheral) {
         connectingPeripheral = peripheral
+        _linkIssue.value = LinkIssue.NONE
         _deviceState.value = DeviceState.CONNECTING
         central.connectPeripheral(peripheral, peripheralCallback)
     }
 
     fun connectByAddress(address: String) {
-        val peripheral = central.getPeripheral(address)
-        connect(peripheral)
+        connect(central.getPeripheral(address))
     }
 
     /** Швидке пряме підключення до останнього відомого MAC (без сканування). */
     fun autoConnect() {
         val mac = lastConnectedMac ?: return
-        // Скасовуємо попередню спробу якщо вона ще активна (щоб не було паралельних запитів)
         connectingPeripheral?.let { central.cancelConnection(it) }
         connectByAddress(mac)
     }
@@ -249,41 +344,41 @@ class BleManager @Inject constructor(
         connectedPeripheral?.let { central.cancelConnection(it) }
     }
 
-    fun sendCommand(json: String) {
-        val peripheral = connectedPeripheral ?: run {
-            Log.w("BleManager", "sendCommand: no peripheral, json=$json")
-            return
+    /**
+     * Sends a contract v2 command and waits for its answer in EVT.
+     * Never throws: transport problems come back as [BleResult.Error] with codes
+     * `not_connected`, `timeout`, `too_long` or `write_failed`.
+     */
+    suspend fun command(cmd: String, args: JSONObject = JSONObject(), timeoutMs: Long = 5_000): BleResult {
+        val peripheral = connectedPeripheral
+        if (peripheral == null || _deviceState.value != DeviceState.CONNECTED) {
+            return BleResult.Error("not_connected", "немає підключення")
         }
-        Log.d("BleManager", "sendCommand: json=$json")
-        try {
-            val ok = peripheral.writeCharacteristic(
-                GattConstants.SERVICE_UUID,
-                GattConstants.CMD_UUID,
-                json.toByteArray(Charsets.UTF_8),
-                WriteType.WITHOUT_RESPONSE,
-            )
-            Log.d("BleManager", "sendCommand writeCharacteristic result=$ok")
-        } catch (e: Exception) {
-            Log.e("BleManager", "sendCommand exception", e)
-        }
-    }
+        val s = seq.updateAndGet { if (it >= 65_535) 1 else it + 1 }
+        val bytes = CommandJson.build(s, cmd, args).toByteArray(Charsets.UTF_8)
+        if (bytes.size > CommandJson.MAX_BYTES) return BleResult.Error("too_long", "команда завелика")
 
-    /** Записує JSON у CONFIG-характеристику (WITH_RESPONSE). */
-    fun writeConfig(json: String) {
-        val peripheral = connectedPeripheral ?: return
-        try {
+        val answer = CompletableDeferred<BleResult>()
+        pending[s] = answer
+        val written = try {
             peripheral.writeCharacteristic(
                 GattConstants.SERVICE_UUID,
-                GattConstants.CONFIG_UUID,
-                json.toByteArray(Charsets.UTF_8),
+                GattConstants.CMD_UUID,
+                bytes,
                 WriteType.WITH_RESPONSE,
             )
-        } catch (_: Exception) {}
-    }
-
-    fun readFilesList() {
-        try {
-            connectedPeripheral?.readCharacteristic(GattConstants.SERVICE_UUID, GattConstants.FILES_LIST_UUID)
-        } catch (_: Exception) {}
+        } catch (e: IllegalArgumentException) {
+            Log.e(TAG, "write rejected", e)
+            false
+        }
+        if (!written) {
+            pending.remove(s)
+            return BleResult.Error("write_failed", "не вдалося надіслати команду")
+        }
+        Log.d(TAG, "cmd $cmd seq=$s")
+        return withTimeoutOrNull(timeoutMs) { answer.await() } ?: run {
+            pending.remove(s)
+            BleResult.Error("timeout", "пристрій не відповів")
+        }
     }
 }

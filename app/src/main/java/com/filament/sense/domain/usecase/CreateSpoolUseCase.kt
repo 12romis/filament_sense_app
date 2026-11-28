@@ -6,6 +6,11 @@ import javax.inject.Inject
 class CreateSpoolUseCase @Inject constructor(
     private val spoolRepository: SpoolRepository,
 ) {
-    suspend operator fun invoke(name: String, colorArgb: Int, nominalWeight: Int, baselineWeight: Float) =
-        spoolRepository.createSpool(name, colorArgb, nominalWeight, baselineWeight)
+    suspend operator fun invoke(
+        name: String,
+        colorArgb: Int,
+        nominalWeight: Int,
+        coreWeight: Int?,
+        registerOnDevice: Boolean,
+    ) = spoolRepository.createSpool(name, colorArgb, nominalWeight, coreWeight, registerOnDevice)
 }

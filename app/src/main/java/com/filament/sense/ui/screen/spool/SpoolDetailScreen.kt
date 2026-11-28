@@ -372,7 +372,7 @@ fun SpoolDetailScreen(
                             1.dp, MaterialTheme.colorScheme.primary,
                         ),
                     ) {
-                        Text("Зберегти baseline")
+                        Text("Перезважити котушку")
                     }
                     Spacer(modifier = Modifier.height(8.dp))
                     OutlinedButton(

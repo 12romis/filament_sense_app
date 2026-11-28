@@ -2,14 +2,14 @@ package com.filament.sense.ui.screen.printer
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.filament.sense.data.ble.BleDataParser
-import com.filament.sense.data.ble.BleManager
+import com.filament.sense.domain.model.CommandOutcome
 import com.filament.sense.domain.model.DeviceState
 import com.filament.sense.domain.model.PrinterStatus
 import com.filament.sense.domain.model.SpoolSlot
+import com.filament.sense.domain.repository.DeviceRepository
+import com.filament.sense.domain.repository.PrinterRepository
 import com.filament.sense.domain.usecase.GetSpoolsUseCase
 import dagger.hilt.android.lifecycle.HiltViewModel
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -21,13 +21,14 @@ import javax.inject.Inject
 
 @HiltViewModel
 class PrinterViewModel @Inject constructor(
-    private val bleManager: BleManager,
-    private val getSpools: GetSpoolsUseCase,
+    deviceRepository: DeviceRepository,
+    private val printer: PrinterRepository,
+    getSpools: GetSpoolsUseCase,
 ) : ViewModel() {
 
-    val deviceState: StateFlow<DeviceState> = bleManager.deviceState
-    val printerStatus: StateFlow<PrinterStatus?> = bleManager.printerStatus
-    val filesList: StateFlow<List<String>> = bleManager.filesList
+    val deviceState: StateFlow<DeviceState> = deviceRepository.deviceState
+    val printerStatus: StateFlow<PrinterStatus?> = printer.status
+    val filesList: StateFlow<List<String>> = printer.files
 
     val activeSpool: StateFlow<SpoolSlot?> = getSpools()
         .map { spools -> spools.firstOrNull { it.isActive } }
@@ -36,43 +37,38 @@ class PrinterViewModel @Inject constructor(
     private val _lastSyncTime = MutableStateFlow<Long?>(null)
     val lastSyncTime: StateFlow<Long?> = _lastSyncTime.asStateFlow()
 
+    /** Result of the last command; the screen shows it in a snackbar and calls [clearMessage]. */
+    private val _message = MutableStateFlow<String?>(null)
+    val message: StateFlow<String?> = _message.asStateFlow()
+
     init {
         viewModelScope.launch {
-            bleManager.printerStatus.collect { status ->
+            printer.status.collect { status ->
                 if (status != null) _lastSyncTime.value = System.currentTimeMillis()
             }
         }
     }
 
-    fun refresh() {
-        bleManager.sendCommand(BleDataParser.buildGetPrinterStatusCmd())
-    }
-
-    fun heatBed(targetCelsius: Int) {
-        bleManager.sendCommand(BleDataParser.buildHeatBedCmd(targetCelsius))
-    }
-
-    fun heatNozzle(targetCelsius: Int) {
-        bleManager.sendCommand(BleDataParser.buildHeatNozzleCmd(targetCelsius))
-    }
-
-    fun reprint(fileOverride: String = "") {
-        bleManager.sendCommand(BleDataParser.buildReprintCmd(fileOverride.trim()))
-    }
-
-    fun loadFilament(targetTempCelsius: Int = 250) {
-        bleManager.sendCommand(BleDataParser.buildLoadFilamentCmd(targetTempCelsius))
-    }
-
-    fun unloadFilament() {
-        bleManager.sendCommand(BleDataParser.buildUnloadFilamentCmd())
-    }
-
-    fun requestFilesList() {
+    private fun run(showSuccess: Boolean = true, block: suspend () -> CommandOutcome) {
         viewModelScope.launch {
-            bleManager.sendCommand(BleDataParser.buildListFilesCmd())
-            delay(400)
-            bleManager.readFilesList()
+            val outcome = block()
+            if (showSuccess || !outcome.isSuccess) _message.value = outcome.text
         }
     }
+
+    fun clearMessage() { _message.value = null }
+
+    fun refresh() = run(showSuccess = false) { printer.refresh() }
+    fun heatBed(targetCelsius: Int) = run { printer.heatBed(targetCelsius) }
+    fun heatNozzle(targetCelsius: Int) = run { printer.heatNozzle(targetCelsius) }
+    fun cancel() = run { printer.cancel() }
+
+    /** [bedCelsius] null — device default (printer.reprint_bed_c); the picker arrives in A3. */
+    fun reprint(fileOverride: String = "", bedCelsius: Int? = null) =
+        run { printer.reprint(fileOverride.ifBlank { null }, bedCelsius) }
+
+    /** [targetCelsius] null — device default (printer.load_temp_c), fixes the fixed 250 °C (R15). */
+    fun loadFilament(targetCelsius: Int? = null) = run { printer.loadFilament(targetCelsius) }
+    fun unloadFilament() = run { printer.unloadFilament() }
+    fun requestFilesList() = run(showSuccess = false) { printer.loadFiles() }
 }

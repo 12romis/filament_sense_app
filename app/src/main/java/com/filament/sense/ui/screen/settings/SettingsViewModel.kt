@@ -23,7 +23,7 @@ data class SettingsUiState(
     val deviceState: DeviceState = DeviceState.DISCONNECTED,
     val mac: String? = null,
     val notificationsEnabled: Boolean = false,
-    /** Значення mqtt_host, зчитане з CONFIG-характеристики пристрою. */
+    /** bambu.host з конфігу пристрою (get_config). */
     val mqttHostFromDevice: String = "",
     /** Поточний текст у полі вводу (редагований користувачем). */
     val draftMqttHost: String = "",
@@ -48,7 +48,7 @@ class SettingsViewModel @Inject constructor(
             combine(
                 deviceRepo.deviceState,
                 deviceRepo.deviceName,
-                spoolRepo.configData,
+                deviceRepo.config,
             ) { deviceState, deviceName, config ->
                 Triple(deviceState, deviceName, config)
             }.collect { (deviceState, deviceName, config) ->
@@ -76,12 +76,12 @@ class SettingsViewModel @Inject constructor(
     fun saveMqttHost() {
         val host = _state.value.draftMqttHost.trim()
         viewModelScope.launch {
-            spoolRepo.setMqttHost(host)
-            _state.value = _state.value.copy(
-                isMqttHostDirty = false,
-                mqttHostFromDevice = host,
-                snackbarMessage = "Надіслано на пристрій",
-            )
+            val outcome = deviceRepo.setMqttHost(host)
+            _state.value = if (outcome.isSuccess) {
+                _state.value.copy(isMqttHostDirty = false, mqttHostFromDevice = host, snackbarMessage = outcome.text)
+            } else {
+                _state.value.copy(snackbarMessage = outcome.text)
+            }
         }
     }
 

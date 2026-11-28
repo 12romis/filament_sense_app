@@ -22,6 +22,12 @@ data class SpoolSlot(
     val baselineTimestamp: Long? = null,
     /** Unix ms; час останнього отримання даних від пристрою. Null = ще не синхронізовано. */
     val syncTimestamp: Long? = null,
+    /** Вага порожньої котушки, якщо відома; null — залишок рахується від номіналу. */
+    val coreWeightGrams: Int? = null,
+    /** ± похибка залишку від пристрою (етикетка проти реальної ваги), 0 — невідомо. */
+    val remainingToleranceGrams: Int = 0,
+    /** Стан котушки на пристрої; null — котушка не прив'язана до пристрою або немає зв'язку. */
+    val deviceState: DeviceSpoolState? = null,
 ) {
     val remainingPercent: Float
         get() = if (nominalWeightGrams > 0) {

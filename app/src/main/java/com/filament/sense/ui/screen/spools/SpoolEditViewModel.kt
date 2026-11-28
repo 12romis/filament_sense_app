@@ -30,8 +30,13 @@ class SpoolEditViewModel @Inject constructor(
     private val _state = MutableStateFlow(SpoolFormUiState())
     val state: StateFlow<SpoolFormUiState> = _state.asStateFlow()
 
-    private val _navigateBack = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
-    val navigateBack: SharedFlow<Unit> = _navigateBack.asSharedFlow()
+    /** Outcome text; the screen shows it and goes back. */
+    private val _navigateBack = MutableSharedFlow<String>(extraBufferCapacity = 1)
+    val navigateBack: SharedFlow<String> = _navigateBack.asSharedFlow()
+
+    /** Outcome text after deletion; the screen returns to the spool list. */
+    private val _deleted = MutableSharedFlow<String>(extraBufferCapacity = 1)
+    val deleted: SharedFlow<String> = _deleted.asSharedFlow()
 
     init {
         viewModelScope.launch {
@@ -40,7 +45,7 @@ class SpoolEditViewModel @Inject constructor(
                 name = spool.name,
                 colorArgb = spool.colorArgb,
                 nominalWeightGrams = spool.nominalWeightGrams,
-                baselineWeightGrams = spool.baselineWeight,
+                coreWeightGrams = spool.coreWeightGrams,
                 isActive = spool.isActive,
             )
         }
@@ -49,23 +54,26 @@ class SpoolEditViewModel @Inject constructor(
     fun onNameChange(value: String) { _state.value = _state.value.copy(name = value) }
     fun onColorChange(argb: Int) { _state.value = _state.value.copy(colorArgb = argb) }
     fun onNominalWeightChange(value: Int) { _state.value = _state.value.copy(nominalWeightGrams = value) }
-    fun onBaselineWeightChange(value: Float) { _state.value = _state.value.copy(baselineWeightGrams = value) }
+    fun onCoreWeightChange(value: Int?) { _state.value = _state.value.copy(coreWeightGrams = value) }
 
     fun save() {
         val s = _state.value
+        if (s.isSaving) return
+        _state.value = s.copy(isSaving = true)
         viewModelScope.launch {
-            updateSpoolConfig(
+            val outcome = updateSpoolConfig(
                 id = id,
                 name = s.name,
                 colorArgb = s.colorArgb,
                 nominalWeight = s.nominalWeightGrams,
-                baselineWeight = s.baselineWeightGrams,
+                coreWeight = s.coreWeightGrams,
             )
-            _navigateBack.emit(Unit)
+            _state.value = _state.value.copy(isSaving = false)
+            _navigateBack.emit(outcome.text)
         }
     }
 
     fun delete() {
-        viewModelScope.launch { deleteSpool(id) }
+        viewModelScope.launch { _deleted.emit(deleteSpool(id).text) }
     }
 }

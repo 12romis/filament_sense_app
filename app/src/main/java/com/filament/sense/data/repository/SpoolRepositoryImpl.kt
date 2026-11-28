@@ -9,7 +9,7 @@ import android.os.Environment
 import android.provider.MediaStore
 import android.util.Log
 import androidx.room.withTransaction
-import com.filament.sense.data.ble.BleManager
+import com.filament.sense.data.ble.DeviceLink
 import com.filament.sense.data.ble.BleResult
 import com.filament.sense.data.ble.protocol.CommandJson
 import com.filament.sense.data.local.AppDatabase
@@ -63,7 +63,7 @@ private const val TELEMETRY_PERSIST_MS = 30_000L      // STATE comes up to 2 Hz;
 
 @Singleton
 class SpoolRepositoryImpl @Inject constructor(
-    private val bleManager: BleManager,
+    private val bleManager: DeviceLink,
     private val deviceRepository: DeviceRepository,
     private val database: AppDatabase,
     private val spoolDao: SpoolDao,

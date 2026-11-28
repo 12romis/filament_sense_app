@@ -1,7 +1,7 @@
 package com.filament.sense.data.repository
 
 import android.util.Log
-import com.filament.sense.data.ble.BleManager
+import com.filament.sense.data.ble.DeviceLink
 import com.filament.sense.data.ble.BleResult
 import com.filament.sense.data.ble.protocol.HistoryRecordDto
 import com.filament.sense.data.local.dao.HistoryDao
@@ -24,10 +24,12 @@ import javax.inject.Singleton
 
 private const val TAG = "HistoryRepository"
 private const val BUCKET_8H_MS = 8L * 60 * 60 * 1000L
+/** Page size: the device answers other commands between pages (contract v2 §4.4). */
+const val HISTORY_PAGE = 500
 
 @Singleton
 class HistoryRepositoryImpl @Inject constructor(
-    private val bleManager: BleManager,
+    private val bleManager: DeviceLink,
     private val historyDao: HistoryDao,
 ) : HistoryRepository {
 
@@ -49,10 +51,19 @@ class HistoryRepositoryImpl @Inject constructor(
         val before = historyDao.count()
         var received = 0L
         _syncState.value = HistorySyncState.Syncing(0)
-        val result = bleManager.syncHistory(if (since <= 1) 0 else since) { batch ->
-            historyDao.insertAll(batch.map(::toEntity))
-            received += batch.size
-            _syncState.value = HistorySyncState.Syncing(received)
+        var cursor = if (since <= 1) 0L else since
+        var result: BleResult
+        while (true) {
+            var newest = 0L
+            result = bleManager.syncHistory(cursor, HISTORY_PAGE) { batch ->
+                historyDao.insertAll(batch.map(::toEntity))
+                received += batch.size
+                newest = maxOf(newest, batch.maxOf { it.timestampMs })
+                _syncState.value = HistorySyncState.Syncing(received)
+            }
+            val page = (result as? BleResult.Ok)?.res?.optLong("count") ?: 0L
+            if (result !is BleResult.Ok || page < HISTORY_PAGE || newest == 0L) break
+            cursor = newest / 1000L + 1
         }
         _syncState.value = when (result) {
             is BleResult.Ok -> HistorySyncState.Done((historyDao.count() - before).toLong(), System.currentTimeMillis())

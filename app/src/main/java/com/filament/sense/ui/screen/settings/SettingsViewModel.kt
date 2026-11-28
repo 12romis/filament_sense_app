@@ -53,11 +53,11 @@ class SettingsViewModel @Inject constructor(
     }
 
     fun disconnect() {
-        viewModelScope.launch { deviceRepo.disconnect() }
+        deviceRepo.disconnectByUser()
     }
 
     fun reconnect() {
-        deviceRepo.autoConnect()
+        deviceRepo.retryConnection()
     }
 
     fun toggleNotifications(enabled: Boolean) {

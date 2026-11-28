@@ -1,7 +1,7 @@
 package com.filament.sense.data.repository
 
 import com.filament.sense.data.ble.BleDataParser
-import com.filament.sense.data.ble.BleManager
+import com.filament.sense.data.ble.DeviceLink
 import com.filament.sense.data.ble.BleResult
 import com.filament.sense.domain.model.CommandOutcome
 import com.filament.sense.domain.model.PrinterStatus
@@ -15,7 +15,7 @@ import javax.inject.Singleton
 
 @Singleton
 class PrinterRepositoryImpl @Inject constructor(
-    private val bleManager: BleManager,
+    private val bleManager: DeviceLink,
 ) : PrinterRepository {
 
     override val status: StateFlow<PrinterStatus?> = bleManager.printerStatus

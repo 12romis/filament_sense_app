@@ -3,9 +3,11 @@ package com.filament.sense.data.repository
 import com.filament.sense.data.ble.BleDataParser
 import com.filament.sense.data.ble.BleManager
 import com.filament.sense.data.ble.BleResult
+import com.filament.sense.data.connection.ConnectionManager
 import com.filament.sense.domain.model.CalibrationInfo
 import com.filament.sense.domain.model.CommandOutcome
 import com.filament.sense.domain.model.ConfigData
+import com.filament.sense.domain.model.ConnectionPhase
 import com.filament.sense.domain.model.DeviceEvent
 import com.filament.sense.domain.model.DeviceInfo
 import com.filament.sense.domain.model.DeviceSnapshot
@@ -27,6 +29,7 @@ import javax.inject.Singleton
 @Singleton
 class DeviceRepositoryImpl @Inject constructor(
     private val bleManager: BleManager,
+    private val connectionManager: ConnectionManager,
 ) : DeviceRepository {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -57,6 +60,10 @@ class DeviceRepositoryImpl @Inject constructor(
             bleManager.events.collect { if (it is DeviceEvent.ConfigChanged) refreshConfig() }
         }
     }
+
+    override val connectionPhase: StateFlow<ConnectionPhase> = connectionManager.phase
+    override fun retryConnection() = connectionManager.retry()
+    override fun disconnectByUser() = connectionManager.disconnectByUser()
 
     override suspend fun startScan() = bleManager.startScan()
     override fun stopScan() = bleManager.stopScan()

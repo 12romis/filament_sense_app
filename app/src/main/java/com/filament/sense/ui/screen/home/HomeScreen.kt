@@ -126,6 +126,24 @@ fun HomeScreen(
                         onReconnect = { viewModel.triggerReconnect() },
                         onScan = { navController.navigate(Screen.Scan.route) },
                     )
+                    // Cached in Room: the last known state is more useful than an empty screen.
+                    state.activeSpool?.let { spool ->
+                        Spacer(modifier = Modifier.height(16.dp))
+                        spool.syncTimestamp?.let { ts ->
+                            Text(
+                                text = "Останні дані: " + java.text.SimpleDateFormat("dd.MM HH:mm", java.util.Locale.getDefault())
+                                    .format(java.util.Date(ts)),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                            )
+                        }
+                        ActiveSpoolCard(
+                            spool = spool,
+                            onSpoolClick = { navController.navigate(Screen.SpoolDetail.createRoute(spool.id)) },
+                            modifier = Modifier.padding(horizontal = 16.dp),
+                        )
+                    }
                 } else {
                     EmptyDeviceState(onAddDevice = { navController.navigate(Screen.Scan.route) })
                 }

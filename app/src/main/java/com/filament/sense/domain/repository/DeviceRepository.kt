@@ -3,6 +3,7 @@ package com.filament.sense.domain.repository
 import com.filament.sense.domain.model.CalibrationInfo
 import com.filament.sense.domain.model.CommandOutcome
 import com.filament.sense.domain.model.ConfigData
+import com.filament.sense.domain.model.ConnectionPhase
 import com.filament.sense.domain.model.DeviceEvent
 import com.filament.sense.domain.model.DeviceInfo
 import com.filament.sense.domain.model.DeviceSnapshot
@@ -25,6 +26,13 @@ interface DeviceRepository {
     /** Device settings (get_config), refreshed on connect and on config_changed. */
     val config: StateFlow<ConfigData?>
     val info: StateFlow<DeviceInfo?>
+
+    /** What the automatic connection is doing (foreground connect, retries, background pause). */
+    val connectionPhase: StateFlow<ConnectionPhase>
+    /** "Connect" button: tries again right now, forgetting earlier failures. */
+    fun retryConnection()
+    /** User disconnects on purpose: no automatic reconnects until [retryConnection]. */
+    fun disconnectByUser()
 
     suspend fun startScan()
     fun stopScan()

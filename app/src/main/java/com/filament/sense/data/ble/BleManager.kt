@@ -69,27 +69,27 @@ sealed interface BleResult {
 class BleManager @Inject constructor(
     @ApplicationContext private val context: Context,
     private val prefs: SharedPreferences,
-) {
+) : DeviceLink, DeviceConnector {
 
     // ── Public state ────────────────────────────────────────────────────────
 
     private val _deviceState = MutableStateFlow(DeviceState.DISCONNECTED)
-    val deviceState: StateFlow<DeviceState> = _deviceState.asStateFlow()
+    override val deviceState: StateFlow<DeviceState> = _deviceState.asStateFlow()
 
     private val _deviceName = MutableStateFlow("")
     val deviceName: StateFlow<String> = _deviceName.asStateFlow()
 
     private val _snapshot = MutableStateFlow<DeviceSnapshot?>(null)
-    val snapshot: StateFlow<DeviceSnapshot?> = _snapshot.asStateFlow()
+    override val snapshot: StateFlow<DeviceSnapshot?> = _snapshot.asStateFlow()
 
     private val _printerStatus = MutableStateFlow<PrinterStatus?>(null)
-    val printerStatus: StateFlow<PrinterStatus?> = _printerStatus.asStateFlow()
+    override val printerStatus: StateFlow<PrinterStatus?> = _printerStatus.asStateFlow()
 
     private val _events = MutableSharedFlow<DeviceEvent>(extraBufferCapacity = 32)
-    val events: SharedFlow<DeviceEvent> = _events.asSharedFlow()
+    override val events: SharedFlow<DeviceEvent> = _events.asSharedFlow()
 
     private val _linkIssue = MutableStateFlow(LinkIssue.NONE)
-    val linkIssue: StateFlow<LinkIssue> = _linkIssue.asStateFlow()
+    override val linkIssue: StateFlow<LinkIssue> = _linkIssue.asStateFlow()
 
     private val _firmwareVersion = MutableStateFlow<String?>(null)
     val firmwareVersion: StateFlow<String?> = _firmwareVersion.asStateFlow()
@@ -105,11 +105,11 @@ class BleManager @Inject constructor(
     private val _debugInfo = MutableStateFlow("idle")
     val debugInfo: StateFlow<String> = _debugInfo.asStateFlow()
 
-    val lastConnectedMac: String?
+    override val lastConnectedMac: String?
         get() = prefs.getString(PREF_LAST_MAC, null)
 
     /** true якщо disconnect() був викликаний явно (не обрив зв'язку) */
-    var wasManualDisconnect: Boolean = false
+    override var wasManualDisconnect: Boolean = false
         private set
 
     // ── Internals ────────────────────────────────────────────────────────────
@@ -184,7 +184,8 @@ class BleManager @Inject constructor(
                         // Encrypted read succeeded: the session is usable.
                         _linkIssue.value = LinkIssue.NONE
                         _deviceState.value = DeviceState.CONNECTED
-                        peripheral.requestConnectionPriority(ConnectionPriority.BALANCED)
+                        // Setup is done: STATE comes at most twice a second, LOW_POWER is enough.
+                        peripheral.requestConnectionPriority(ConnectionPriority.LOW_POWER)
                     }
                 }
                 GattConstants.PRINTER_UUID -> BleDataParser.parsePrinterStatus(value)?.let { _printerStatus.value = it }
@@ -200,6 +201,19 @@ class BleManager @Inject constructor(
                     }
                 }
             }
+        }
+
+        override fun onCharacteristicWrite(
+            peripheral: BluetoothPeripheral,
+            value: ByteArray,
+            characteristic: BluetoothGattCharacteristic,
+            status: GattStatus,
+        ) {
+            if (characteristic.uuid != GattConstants.CMD_UUID || status == GattStatus.SUCCESS) return
+            // The device rejected the write (e.g. its command queue is full): answer now.
+            val seq = runCatching { JSONObject(value.toString(Charsets.UTF_8)).optInt("seq", -1) }.getOrDefault(-1)
+            Log.w(TAG, "CMD write failed: $status (seq=$seq)")
+            pending.remove(seq)?.complete(BleResult.Error("queue_full", "пристрій зайнятий"))
         }
 
         override fun onMtuChanged(peripheral: BluetoothPeripheral, mtu: Int, status: GattStatus) {
@@ -247,6 +261,13 @@ class BleManager @Inject constructor(
             _deviceName.value = name
             _deviceState.value = DeviceState.CONNECTING
             prefs.edit().putString(PREF_LAST_MAC, peripheral.address).apply()
+        }
+
+        override fun onConnectionFailed(peripheral: BluetoothPeripheral, status: HciStatus) {
+            // Without this the state stayed CONNECTING until a 15 s timeout elsewhere.
+            Log.w(TAG, "connection failed: $status")
+            connectingPeripheral = null
+            if (_deviceState.value == DeviceState.CONNECTING) _deviceState.value = DeviceState.DISCONNECTED
         }
 
         override fun onDisconnectedPeripheral(peripheral: BluetoothPeripheral, status: HciStatus) {
@@ -332,7 +353,8 @@ class BleManager @Inject constructor(
         central.connectPeripheral(peripheral, peripheralCallback)
     }
 
-    fun connectByAddress(address: String) {
+    override fun connectByAddress(address: String) {
+        wasManualDisconnect = false
         connect(central.getPeripheral(address))
     }
 
@@ -347,12 +369,12 @@ class BleManager @Inject constructor(
      * Скасовує поточну спробу підключення без виставлення [wasManualDisconnect].
      * Використовується для timeout-скасування з HomeViewModel.
      */
-    fun cancelConnection() {
+    override fun cancelConnection() {
         connectingPeripheral?.let { central.cancelConnection(it) }
         connectedPeripheral?.let { central.cancelConnection(it) }
     }
 
-    fun disconnect() {
+    override fun disconnect() {
         wasManualDisconnect = true
         connectedPeripheral?.let { central.cancelConnection(it) }
     }
@@ -362,7 +384,7 @@ class BleManager @Inject constructor(
      * Never throws: transport problems come back as [BleResult.Error] with codes
      * `not_connected`, `timeout`, `too_long` or `write_failed`.
      */
-    suspend fun command(cmd: String, args: JSONObject = JSONObject(), timeoutMs: Long = 5_000): BleResult {
+    override suspend fun command(cmd: String, args: JSONObject, timeoutMs: Long): BleResult {
         val peripheral = connectedPeripheral
         if (peripheral == null || _deviceState.value != DeviceState.CONNECTED) {
             return BleResult.Error("not_connected", "немає підключення")
@@ -399,14 +421,15 @@ class BleManager @Inject constructor(
      * history_sync (contract v2 §7): streams device records with ts >= [sinceSeconds] into
      * [onBatch] until the end frame. One sync at a time; stops after 15 s without frames.
      */
-    suspend fun syncHistory(
+    override suspend fun syncHistory(
         sinceSeconds: Long,
+        limit: Int,
         onBatch: suspend (List<HistoryRecordDto>) -> Unit,
     ): BleResult = historyMutex.withLock {
         val frames = Channel<ByteArray>(Channel.UNLIMITED)
         historyFrames = frames
         try {
-            val start = command("history_sync", JSONObject().put("since", sinceSeconds))
+            val start = command("history_sync", JSONObject().put("since", sinceSeconds).put("limit", limit))
             if (start !is BleResult.Ok) return@withLock start
             val expected = start.res.optLong("count")
             var received = 0L

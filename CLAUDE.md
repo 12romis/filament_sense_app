@@ -16,15 +16,16 @@ Android — BLE central (клієнт), ESP32 — BLE peripheral (сервер).
 | Компонент | Рішення |
 |-----------|---------|
 | Мова | Kotlin 2.1.20 |
-| UI | **Jetpack Compose** + Material 3 (BOM 2025.03.00) |
-| DI | Hilt 2.51.1 |
-| Навігація | Navigation Compose 2.8.9 |
+| UI | **Jetpack Compose** + Material 3 (BOM 2025.05.01 → Compose 1.8.2) |
+| DI | Hilt 2.57.1, hilt-navigation-compose 1.3.0 |
+| Навігація | Navigation Compose 2.8.9 у каталозі, фактично 2.9.0 (тягне hilt-navigation-compose) |
 | BLE | blessed-android 2.5.2 (`com.welie.blessed`) |
 | БД | Room 2.7.0 |
 | Async | Coroutines + Flow / StateFlow |
 | Графіки | Vico 2.0.1 (`vico.compose.m3`) |
 | minSdk | 31 (Android 12), targetSdk 36 |
-| AGP | 9.1.0, KSP 2.1.20-2.0.1 |
+| AGP | 9.1.1, KSP 2.1.20-2.0.1 |
+| Версія застосунку | з git: `versionName` 2.0.0 (+`-dev+<hash>` у debug), `versionCode` = кількість комітів |
 
 ---
 
@@ -151,13 +152,16 @@ MTU запитується 512 байт. `CONNECTED` виставляється 
 
 | Маршрут | Екран |
 |---------|-------|
-| `home` | BLE статус, env дані, активна котушка |
-| `printer` | Стан Bambu P1S, heat bed, reprint |
+| `home` | Стан пристрою, активна котушка, вхід в «Умови в боксі» |
+| `environment` | Історія T/H/P з пристрою (не залежить від котушок) |
+| `printer` | Стан Bambu P1S, нагрів, повторний друк (головне — вибір файлу), філамент |
 | `scan` | Пошук і підключення BLE |
-| `spools` | Список котушок |
-| `spool/{id}` | Деталі, виміри, графік ваги |
-| `analytics` | Аналітика (placeholder) |
-| `settings` | Пороги, MQTT, калібрування |
+| `spools`, `spools/create`, `spools/{id}`, `spools/{id}/edit` | Котушки: список, форма, деталі (залишок, вага, графік ваги) |
+| `settings` | Пристрій (стан, інфо, підключити/відключити), бекап, версія застосунку |
+| `settings/device` | Конфіг пристрою (Wi-Fi, час, Telegram, принтер, пороги, нагрів) |
+| `settings/calibration` | Майстер калібрування ваг |
+
+Вкладка «Пристрій» (`home`) — стартова: `navigateToTab("home")` повертається до кореня стека, а не відновлює збережений стан (інакше поверталась відкрита з головного котушка).
 
 **Навігаційний нюанс**: маршрут `spools/create` **обов'язково** реєструвати в NavHost **раніше** `spools/{index}` — інакше "create" розпізнається як index.
 
@@ -192,7 +196,7 @@ android.newDsl=false
 
 ### KSP STAR null bug
 `KSTypeArgument.type should not have been null` при збірці через термінал (Room + KSP annotation processing).
-**Рішення**: збирати через **Android Studio**. CLI-фікс не знайдено.
+Станом на 2026-11-28 `./gradlew :app:assembleDebug :app:testDebugUnitTest` з терміналу проходить; якщо баг повернеться — збирати через Android Studio.
 
 Якщо потрібно збирати через термінал:
 ```bash
@@ -203,6 +207,20 @@ JAVA_HOME=/home/romiskub/Applications/android-studio/jbr ./gradlew :app:compileD
 - `blessed-android`: **max 2.5.2** (JitPack не публікує 3.x)
 - `Room`: залишати на **2.7.0** (2.8.x вмикає KSP2, ризик погіршити bug)
 - Не оновлювати без тестування збірки
+- **Compose BOM має збігатися з тим, що тягнуть залежності в рантайм** (`dependencyInsight` для `foundation-layout` у `debugCompileClasspath` і `debugRuntimeClasspath`). Розбіжність 1.7.8 / 1.8.2 давала `NoSuchMethodError: FlowRow` лише на телефоні.
+
+### Тест міграції Room на телефоні
+`connectedDebugAndroidTest` після прогону **видаляє застосунок разом з даними**. Без втрати даних:
+```bash
+./gradlew :app:assembleDebug :app:assembleDebugAndroidTest
+adb install -r -t app/build/outputs/apk/debug/app-debug.apk
+adb install -r -t app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+adb shell am instrument -w -e class com.filament.sense.data.local.MigrationTest com.filament.sense.test/androidx.test.runner.AndroidJUnitRunner
+adb uninstall com.filament.sense.test
+```
+
+### BLE bond
+Застосунок видаляє свій bond лише при `AUTHENTICATION_FAILURE` (пристрій відхилив нове сполучення поза вікном) або `PIN_OR_KEY_MISSING`. Звичайні обриви bond не чіпають. Поки відкритий системний діалог Pair, `ConnectionManager` чекає до 60 с (`pairingTimeoutMs`), а не обриває спробу за 12 с.
 
 ---
 

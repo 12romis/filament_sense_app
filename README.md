@@ -30,7 +30,7 @@ FilamentSense підключається до ESP32-C6 пристрою ("Filame
 | Шар | Технологія |
 |---|---|
 | UI | Jetpack Compose + Material 3 (dark-only theme) |
-| Навігація | Navigation Compose 2.8.9 |
+| Навігація | Navigation Compose (2.9.0 у рантаймі) |
 | DI | Hilt 2.51.1 + KSP |
 | База даних | Room 2.7.0 |
 | BLE | blessed-android 2.5.2 |
@@ -98,7 +98,7 @@ data
 - **Android**: 12+ (API 31)
 - **Bluetooth**: BLE підтримка + дозволи `BLUETOOTH_SCAN`, `BLUETOOTH_CONNECT`
 - **Kotlin**: 2.1.20
-- **AGP**: 9.1.0
+- **AGP**: 9.1.1
 
 ### Відомі проблеми збірки
 

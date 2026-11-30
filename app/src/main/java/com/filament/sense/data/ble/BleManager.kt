@@ -10,6 +10,8 @@ import android.util.Log
 import com.filament.sense.data.ble.protocol.CommandJson
 import com.filament.sense.data.ble.protocol.DeviceMessage
 import com.filament.sense.data.ble.protocol.EvtReassembler
+import com.filament.sense.data.ble.protocol.PowerCodec
+import com.filament.sense.domain.model.PowerStatus
 import com.filament.sense.data.ble.protocol.HistoryCodec
 import com.filament.sense.data.ble.protocol.HistoryFrame
 import com.filament.sense.data.ble.protocol.HistoryRecordDto
@@ -58,6 +60,16 @@ sealed interface BleResult {
     data class Error(val code: String, val message: String) : BleResult
 }
 
+internal const val STALE_GATT = "stale_gatt"
+
+/** Only a full queue means "busy"; CMD itself never answers with the handle errors below. */
+internal fun cmdWriteError(status: GattStatus): BleResult.Error = when (status) {
+    GattStatus.PREPARE_QUEUE_FULL -> BleResult.Error("queue_full", "пристрій зайнятий")
+    GattStatus.WRITE_NOT_PERMITTED, GattStatus.INVALID_HANDLE, GattStatus.ATTRIBUTE_NOT_FOUND,
+    GattStatus.REQUEST_NOT_SUPPORTED -> BleResult.Error(STALE_GATT, "застарілий кеш BLE")
+    else -> BleResult.Error("write_failed", "запис відхилено: $status")
+}
+
 /**
  * BLE central for contract v2 (filament_sense/docs/shared/02_ble_contract_v2.md).
  *
@@ -84,6 +96,9 @@ class BleManager @Inject constructor(
 
     private val _printerStatus = MutableStateFlow<PrinterStatus?>(null)
     override val printerStatus: StateFlow<PrinterStatus?> = _printerStatus.asStateFlow()
+
+    private val _powerStatus = MutableStateFlow<PowerStatus?>(null)
+    override val powerStatus: StateFlow<PowerStatus?> = _powerStatus.asStateFlow()
 
     private val _events = MutableSharedFlow<DeviceEvent>(extraBufferCapacity = 32)
     override val events: SharedFlow<DeviceEvent> = _events.asSharedFlow()
@@ -123,6 +138,9 @@ class BleManager @Inject constructor(
     /** HISTORY frames of the running sync; null when no sync is waiting for them. */
     @Volatile private var historyFrames: Channel<ByteArray>? = null
     private val historyMutex = Mutex()
+
+    /** One GATT cache refresh until a command gets through, so a real refusal cannot loop. */
+    private var cacheRefreshed = false
 
     /** Set when a bond was just created in this connection: an immediate drop means rejection. */
     private var bondedThisSession = false
@@ -195,6 +213,11 @@ class BleManager @Inject constructor(
                     }
                 }
                 GattConstants.PRINTER_UUID -> BleDataParser.parsePrinterStatus(value)?.let { _printerStatus.value = it }
+                GattConstants.POWER_UUID -> PowerCodec.decode(value)?.let {
+                    Log.d(TAG, "POWER soc=${it.socPercent} in=${it.inWatts} out=${it.outWatts} grid=${it.gridVolts} " +
+                        "battery=${it.onBattery} fresh=${it.fresh}")
+                    _powerStatus.value = it
+                }
                 GattConstants.EVT_UUID -> reassembler.push(value)?.let(::onMessage)
                 GattConstants.HISTORY_UUID -> historyFrames?.trySend(value)
                 GattConstants.DIS_FIRMWARE_REV_UUID -> _firmwareVersion.value = value.toString(Charsets.UTF_8)
@@ -215,11 +238,22 @@ class BleManager @Inject constructor(
             characteristic: BluetoothGattCharacteristic,
             status: GattStatus,
         ) {
-            if (characteristic.uuid != GattConstants.CMD_UUID || status == GattStatus.SUCCESS) return
-            // The device rejected the write (e.g. its command queue is full): answer now.
+            if (characteristic.uuid != GattConstants.CMD_UUID) return
+            if (status == GattStatus.SUCCESS) {
+                cacheRefreshed = false
+                return
+            }
             val seq = runCatching { JSONObject(value.toString(Charsets.UTF_8)).optInt("seq", -1) }.getOrDefault(-1)
             Log.w(TAG, "CMD write failed: $status (seq=$seq)")
-            pending.remove(seq)?.complete(BleResult.Error("queue_full", "пристрій зайнятий"))
+            val error = cmdWriteError(status)
+            pending.remove(seq)?.complete(error)
+            // A bonded phone keeps the attribute table; a firmware update that moved the handles
+            // sends CMD to another characteristic. Drop the cache, ConnectionManager reconnects.
+            if (error.code == STALE_GATT && !cacheRefreshed) {
+                cacheRefreshed = true
+                Log.w(TAG, "stale GATT cache: cleared=${peripheral.clearServicesCache()}, reconnecting")
+                central.cancelConnection(peripheral)
+            }
         }
 
         override fun onMtuChanged(peripheral: BluetoothPeripheral, mtu: Int, status: GattStatus) {
@@ -232,12 +266,19 @@ class BleManager @Inject constructor(
         peripheral.setNotify(GattConstants.SERVICE_UUID, GattConstants.EVT_UUID, true)
         peripheral.setNotify(GattConstants.SERVICE_UUID, GattConstants.STATE_UUID, true)
         peripheral.setNotify(GattConstants.SERVICE_UUID, GattConstants.PRINTER_UUID, true)
+        // Firmware before F8 has no POWER characteristic; blessed then just returns false.
+        if (peripheral.getCharacteristic(GattConstants.SERVICE_UUID, GattConstants.POWER_UUID) != null) {
+            peripheral.setNotify(GattConstants.SERVICE_UUID, GattConstants.POWER_UUID, true)
+        }
         peripheral.setNotify(GattConstants.SERVICE_UUID, GattConstants.HISTORY_UUID, true)
         peripheral.readCharacteristic(GattConstants.DIS_SERVICE_UUID, GattConstants.DIS_SOFTWARE_REV_UUID)
         peripheral.readCharacteristic(GattConstants.DIS_SERVICE_UUID, GattConstants.DIS_FIRMWARE_REV_UUID)
         // Encrypted read: triggers pairing if the phone is not bonded and moves us to CONNECTED.
         peripheral.readCharacteristic(GattConstants.SERVICE_UUID, GattConstants.STATE_UUID)
         peripheral.readCharacteristic(GattConstants.SERVICE_UUID, GattConstants.PRINTER_UUID)
+        if (peripheral.getCharacteristic(GattConstants.SERVICE_UUID, GattConstants.POWER_UUID) != null) {
+            peripheral.readCharacteristic(GattConstants.SERVICE_UUID, GattConstants.POWER_UUID)
+        }
     }
 
     private fun onMessage(text: String) {
@@ -294,6 +335,7 @@ class BleManager @Inject constructor(
             }
             _snapshot.value = null
             _printerStatus.value = null
+            _powerStatus.value = null
             failPending("not_connected", "з'єднання розірвано")
             historyFrames?.close()
         }
@@ -430,12 +472,15 @@ class BleManager @Inject constructor(
     override suspend fun syncHistory(
         sinceSeconds: Long,
         limit: Int,
+        kind: String?,
         onBatch: suspend (List<HistoryRecordDto>) -> Unit,
     ): BleResult = historyMutex.withLock {
         val frames = Channel<ByteArray>(Channel.UNLIMITED)
         historyFrames = frames
         try {
-            val start = command("history_sync", JSONObject().put("since", sinceSeconds).put("limit", limit))
+            val args = JSONObject().put("since", sinceSeconds).put("limit", limit)
+            if (kind != null) args.put("kind", kind)
+            val start = command("history_sync", args)
             if (start !is BleResult.Ok) return@withLock start
             val expected = start.res.optLong("count")
             var received = 0L

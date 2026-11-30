@@ -17,6 +17,8 @@ object GattConstants {
     val STATE_UUID: UUID = v2(0x0010)
     /** Read + Notify (encrypted): printer telemetry JSON. */
     val PRINTER_UUID: UUID = v2(0x0011)
+    /** Read + Notify (encrypted): 16-byte power station snapshot (F8, contract v2 §3a). */
+    val POWER_UUID: UUID = v2(0x0012)
     /** Write with response (encrypted): JSON command with "seq". */
     val CMD_UUID: UUID = v2(0x0020)
     /** Notify: framed JSON — command responses and async events. */

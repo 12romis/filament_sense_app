@@ -56,7 +56,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
@@ -72,22 +71,15 @@ import androidx.navigation.NavController
 import com.filament.sense.R
 import com.filament.sense.domain.model.DeviceState
 import com.filament.sense.domain.model.PrinterStatus
+import androidx.compose.ui.graphics.Color
+import com.filament.sense.domain.model.PowerStatus
+import com.filament.sense.domain.model.PrinterUiState
+import com.filament.sense.ui.components.PrinterStateBadge
 import com.filament.sense.ui.components.BottomNav
 import com.filament.sense.ui.navigation.Screen
 import com.filament.sense.ui.theme.StatusConnected
 import com.filament.sense.ui.util.formatWeight
 import kotlin.math.roundToInt
-
-private fun formatSyncTime(timeMs: Long?): String {
-    if (timeMs == null) return "Немає даних"
-    val diffSec = (System.currentTimeMillis() - timeMs) / 1000
-    return when {
-        diffSec < 10   -> "Щойно"
-        diffSec < 60   -> "${diffSec} сек тому"
-        diffSec < 3600 -> "${diffSec / 60} хв тому"
-        else           -> "${diffSec / 3600} год тому"
-    }
-}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -97,11 +89,12 @@ fun PrinterScreen(
 ) {
     val deviceState by viewModel.deviceState.collectAsStateWithLifecycle()
     val status by viewModel.printerStatus.collectAsStateWithLifecycle()
-    val lastSyncTime by viewModel.lastSyncTime.collectAsStateWithLifecycle()
+    val snapshot by viewModel.snapshot.collectAsStateWithLifecycle()
     val filesList by viewModel.filesList.collectAsStateWithLifecycle()
     val activeSpool by viewModel.activeSpool.collectAsStateWithLifecycle()
     val message by viewModel.message.collectAsStateWithLifecycle()
     val config by viewModel.config.collectAsStateWithLifecycle()
+    val power by viewModel.powerStatus.collectAsStateWithLifecycle()
     val isConnected = deviceState == DeviceState.CONNECTED
     val snackbarHostState = remember { SnackbarHostState() }
 
@@ -232,12 +225,12 @@ fun PrinterScreen(
                         painter = painterResource(R.drawable.p1s_printer),
                         contentDescription = "Bambu P1S",
                         contentScale = ContentScale.Fit,
-                        modifier = Modifier.size(160.dp),
+                        modifier = Modifier.size(150.dp),
                     )
                     Spacer(Modifier.width(16.dp))
                     Column(
                         modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         Text(
                             text = "Bambu P1S",
@@ -245,12 +238,12 @@ fun PrinterScreen(
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.onSurface,
                         )
-                        if (isConnected && status != null) {
-                            GcodeStateBadge(status!!.gcodeState)
-                        }
-                        Spacer(Modifier.height(4.dp))
+                        PrinterStateBadge(PrinterUiState.of(deviceState, snapshot, status))
+                        Spacer(Modifier.height(2.dp))
                         DeviceConnectionRow(deviceState = deviceState)
-                        // LastSyncRow(lastSyncMs = lastSyncTime)
+                        if (power?.enabled ?: (config?.bluettiEnabled == true)) {
+                            PowerSourceRow(power.takeIf { isConnected })
+                        }
                     }
                 }
             }
@@ -587,34 +580,22 @@ fun PrinterScreen(
 
 // ── Sub-composables ──────────────────────────────────────────────────────────
 
-@Composable
-private fun GcodeStateBadge(gcodeState: String) {
-    val (label, color) = when (gcodeState.uppercase()) {
-        "RUNNING" -> "Друкується" to MaterialTheme.colorScheme.primary
-        "FINISH", "FINISHED" -> "Завершено" to StatusConnected
-        "PAUSE", "PAUSED" -> "Пауза" to MaterialTheme.colorScheme.secondary
-        "FAILED", "ERROR", "STOPPED" -> "Помилка" to MaterialTheme.colorScheme.error
-        "IDLE" -> "Очікує" to MaterialTheme.colorScheme.onSurfaceVariant
-        else -> return
-    }
-    Box(
-        modifier = Modifier
-            .background(color = color.copy(alpha = 0.15f), shape = RoundedCornerShape(20.dp))
-            .padding(horizontal = 12.dp, vertical = 4.dp),
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelMedium,
-            color = color,
-            fontWeight = FontWeight.SemiBold,
-        )
-    }
-}
-
 private fun filamentStateLabel(state: Boolean?) = when (state) {
     true -> "Завантажено в екструдер"
     false -> "Не завантажено в екструдер"
     null -> "Не відомо чи завантажено"
+}
+
+/** Station charge and source; same shape as [DeviceConnectionRow]. null = no data now. */
+@Composable
+private fun PowerSourceRow(p: PowerStatus?) {
+    val (text, color) = when {
+        p == null -> "Немає даних" to MaterialTheme.colorScheme.onSurfaceVariant
+        !p.fresh -> "${p.socPercent} % · дані застарілі" to MaterialTheme.colorScheme.onSurfaceVariant
+        p.onBattery || !p.gridPresent -> "${p.socPercent} % · від батареї" to MaterialTheme.colorScheme.primary
+        else -> "${p.socPercent} % · від мережі" to StatusConnected
+    }
+    InfoRow("Зарядна станція", text, color)
 }
 
 @Composable
@@ -625,48 +606,29 @@ private fun DeviceConnectionRow(deviceState: DeviceState) {
         DeviceState.SCANNING     -> "Пошук…"        to MaterialTheme.colorScheme.secondary
         DeviceState.DISCONNECTED -> "Не підключено" to MaterialTheme.colorScheme.error
     }
+    InfoRow("FilamentSense", stateLabel, dotColor)
+}
+
+@Composable
+private fun InfoRow(label: String, value: String, color: Color) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Box(
             modifier = Modifier
                 .size(8.dp)
-                .background(color = dotColor, shape = CircleShape),
+                .background(color = color, shape = CircleShape),
         )
         Spacer(Modifier.width(8.dp))
         Column {
             Text(
-                text = "FilamentSense",
+                text = label,
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Text(
-                text = stateLabel,
+                text = value,
                 style = MaterialTheme.typography.bodySmall,
-                color = dotColor,
+                color = color,
                 fontWeight = FontWeight.Medium,
-            )
-        }
-    }
-}
-
-@Composable
-private fun LastSyncRow(lastSyncMs: Long?) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Text(
-            text = "⏱",
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        Spacer(Modifier.width(8.dp))
-        Column {
-            Text(
-                text = "Синхронізація",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Text(
-                text = formatSyncTime(lastSyncMs),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
     }

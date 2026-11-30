@@ -5,10 +5,14 @@ import androidx.lifecycle.viewModelScope
 import com.filament.sense.domain.model.ConnectionPhase
 import com.filament.sense.domain.model.DeviceState
 import com.filament.sense.domain.model.EnvData
+import com.filament.sense.domain.model.PowerStatus
 import com.filament.sense.domain.model.LinkIssue
 import com.filament.sense.domain.model.Measurement
 import com.filament.sense.domain.model.SpoolSlot
 import com.filament.sense.domain.repository.DeviceRepository
+import com.filament.sense.domain.model.PrinterStatus
+import com.filament.sense.domain.model.PrinterUiState
+import com.filament.sense.domain.repository.PrinterRepository
 import com.filament.sense.domain.repository.SpoolRepository
 import com.filament.sense.domain.usecase.GetMeasurementsUseCase
 import com.filament.sense.domain.usecase.GetSpoolsUseCase
@@ -30,6 +34,10 @@ data class HomeUiState(
     val spools: List<SpoolSlot> = emptyList(),
     val activeSpool: SpoolSlot? = null,
     val envData: EnvData? = null,
+    /** F8: power station snapshot; null = no station data from the device. */
+    val power: PowerStatus? = null,
+    val printerState: PrinterUiState = PrinterUiState.NO_DEVICE,
+    val printer: PrinterStatus? = null,
     val activeMeasurements: List<Measurement> = emptyList(),
     /** true = тихий auto-reconnect не вдався, показати CTA "Шукати пристрій" */
     val showReconnectCta: Boolean = false,
@@ -46,6 +54,7 @@ class HomeViewModel @Inject constructor(
     private val getMeasurements: GetMeasurementsUseCase,
     private val deviceRepo: DeviceRepository,
     private val spoolRepo: SpoolRepository,
+    private val printerRepo: PrinterRepository,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(HomeUiState())
@@ -69,6 +78,16 @@ class HomeViewModel @Inject constructor(
         viewModelScope.launch {
             spoolRepo.envData.collect { env ->
                 _state.value = _state.value.copy(envData = env)
+            }
+        }
+        viewModelScope.launch {
+            deviceRepo.powerStatus.collect { p -> _state.value = _state.value.copy(power = p) }
+        }
+        viewModelScope.launch {
+            combine(deviceRepo.deviceState, deviceRepo.snapshot, printerRepo.status) { device, snap, status ->
+                PrinterUiState.of(device, snap, status) to status
+            }.distinctUntilChanged().collect { (ui, status) ->
+                _state.value = _state.value.copy(printerState = ui, printer = status)
             }
         }
         viewModelScope.launch {

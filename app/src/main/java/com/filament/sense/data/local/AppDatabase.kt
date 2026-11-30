@@ -4,6 +4,8 @@ import androidx.room.Database
 import androidx.room.RoomDatabase
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
+import com.filament.sense.data.local.dao.PowerHistoryDao
+import com.filament.sense.data.local.entity.PowerHistoryEntity
 import com.filament.sense.data.local.dao.HistoryDao
 import com.filament.sense.data.local.dao.SpoolDao
 import com.filament.sense.data.local.entity.HistoryEntity
@@ -58,12 +60,26 @@ val MIGRATION_5_6 = object : Migration(5, 6) {
     }
 }
 
+/** F8: power station history next to the device history. */
+val MIGRATION_6_7 = object : Migration(6, 7) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL(
+            """CREATE TABLE IF NOT EXISTS `power_history` (
+                `timestamp` INTEGER NOT NULL, `socPercent` INTEGER NOT NULL, `acInWatts` INTEGER NOT NULL,
+                `dcInWatts` INTEGER NOT NULL, `acOutWatts` INTEGER NOT NULL, `dcOutWatts` INTEGER NOT NULL,
+                `gridVolts` REAL NOT NULL, `runtimeMinutes` INTEGER, `flags` INTEGER NOT NULL,
+                PRIMARY KEY(`timestamp`))"""
+        )
+    }
+}
+
 @Database(
-    entities = [SpoolEntity::class, HistoryEntity::class],
-    version = 6,
+    entities = [SpoolEntity::class, HistoryEntity::class, PowerHistoryEntity::class],
+    version = 7,
     exportSchema = true,
 )
 abstract class AppDatabase : RoomDatabase() {
     abstract fun spoolDao(): SpoolDao
     abstract fun historyDao(): HistoryDao
+    abstract fun powerHistoryDao(): PowerHistoryDao
 }

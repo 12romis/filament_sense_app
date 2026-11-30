@@ -5,7 +5,9 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.ui.Modifier
 import com.filament.sense.ui.events.DeviceEventHost
 import com.filament.sense.ui.screen.environment.EnvironmentScreen
+import com.filament.sense.ui.screen.power.PowerScreen
 import com.filament.sense.ui.screen.settings.CalibrationScreen
+import com.filament.sense.ui.screen.settings.DeviceSettingsPage
 import com.filament.sense.ui.screen.settings.DeviceSettingsScreen
 import androidx.compose.runtime.Composable
 import androidx.navigation.NavController
@@ -38,9 +40,13 @@ sealed class Screen(val route: String) {
     object SpoolCreate : Screen("spools/create")
     object Printer     : Screen("printer")
     object Settings    : Screen("settings")
-    object DeviceSettings : Screen("settings/device")
+    object DeviceSettings : Screen("settings/device") {
+        const val PAGE_ROUTE = "settings/device/{page}"
+        fun pageRoute(page: DeviceSettingsPage) = "settings/device/${page.name}"
+    }
     object Calibration : Screen("settings/calibration")
     object Environment : Screen("environment")
+    object Power : Screen("power")
 }
 
 /**
@@ -106,11 +112,21 @@ fun NavGraph(
         composable(Screen.DeviceSettings.route) {
             DeviceSettingsScreen(navController = navController)
         }
+        composable(Screen.DeviceSettings.PAGE_ROUTE) { entry ->
+            val name = entry.arguments?.getString("page")
+            DeviceSettingsScreen(
+                navController = navController,
+                page = DeviceSettingsPage.entries.firstOrNull { it.name == name },
+            )
+        }
         composable(Screen.Calibration.route) {
             CalibrationScreen(navController = navController)
         }
         composable(Screen.Environment.route) {
             EnvironmentScreen(navController = navController)
+        }
+        composable(Screen.Power.route) {
+            PowerScreen(navController = navController)
         }
     }
     DeviceEventHost(navController = navController)

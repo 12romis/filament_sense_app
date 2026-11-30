@@ -1,6 +1,9 @@
 package com.filament.sense.ui.screen.settings
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import com.filament.sense.domain.model.ConfigData
+import com.filament.sense.ui.navigation.Screen
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.runtime.setValue
@@ -58,6 +61,8 @@ import androidx.navigation.NavController
 @Composable
 fun DeviceSettingsScreen(
     navController: NavController,
+    /** null = the list of sections. */
+    page: DeviceSettingsPage? = null,
     viewModel: DeviceSettingsViewModel = hiltViewModel(),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
@@ -93,7 +98,7 @@ fun DeviceSettingsScreen(
                     Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Назад")
                 }
                 Text(
-                    "Налаштування пристрою",
+                    page?.title ?: "Налаштування пристрою",
                     style = MaterialTheme.typography.titleLarge,
                     color = MaterialTheme.colorScheme.primary,
                 )
@@ -108,80 +113,112 @@ fun DeviceSettingsScreen(
                 return@Column
             }
 
-            Section("Wi-Fi") {
-                Field("Назва мережі (SSID)", d.wifiSsid) { v -> viewModel.edit { copy(wifiSsid = v) } }
-                Secret("Пароль", d.wifiPass, cfg.wifiHasPassword) { v -> viewModel.edit { copy(wifiPass = v) } }
-            }
-
-            Section("Час") {
-                // FlowRow: in a Row the last chip got squeezed into one letter per line.
-                FlowRow(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    TIMEZONE_PRESETS.forEach { (label, tz) ->
-                        FilterChip(
-                            selected = d.timezone == tz,
-                            onClick = { viewModel.edit { copy(timezone = tz) } },
-                            label = { Text(label, fontSize = 12.sp, maxLines = 1) },
-                        )
+            if (page == null) {
+                Section("Розділи") {
+                    DeviceSettingsPage.entries.forEachIndexed { i, p ->
+                        if (i > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.2f))
+                        PageRow(p.title, p.summary(cfg)) { navController.navigate(Screen.DeviceSettings.pageRoute(p)) }
                     }
                 }
-                Field("Часовий пояс (POSIX TZ)", d.timezone) { v -> viewModel.edit { copy(timezone = v) } }
-            }
-
-            Section("Telegram") {
-                Toggle("Надсилати звіти й алерти", d.telegramEnabled) { v -> viewModel.edit { copy(telegramEnabled = v) } }
-                Secret("Токен бота", d.telegramToken, cfg.telegramHasToken) { v -> viewModel.edit { copy(telegramToken = v) } }
-                val chatIsBot = d.telegramChat.trim().let { it.startsWith("@") && it.endsWith("bot", ignoreCase = true) }
-                Field(
-                    "Chat ID",
-                    d.telegramChat,
-                    KeyboardType.Text,
-                    supporting = if (chatIsBot) {
-                        "Це ім'я бота: Telegram не дозволяє боту писати іншому боту. Потрібен ваш числовий ID — напишіть боту /start і подивіться chat.id у getUpdates або в @userinfobot."
-                    } else {
-                        "Ваш числовий ID (напр. 123456789) або @канал, де бот — адміністратор"
-                    },
-                    isError = chatIsBot,
-                ) { v -> viewModel.edit { copy(telegramChat = v) } }
-            }
-
-            Section("Принтер Bambu (LAN)") {
-                Toggle("Підключатися до принтера", d.bambuEnabled) { v -> viewModel.edit { copy(bambuEnabled = v) } }
-                Field("IP-адреса", d.bambuHost, KeyboardType.Uri) { v -> viewModel.edit { copy(bambuHost = v) } }
-                Field("Серійний номер", d.bambuSerial) { v -> viewModel.edit { copy(bambuSerial = v) } }
-                Secret("Access code", d.bambuCode, cfg.bambuHasCode) { v -> viewModel.edit { copy(bambuCode = v) } }
-            }
-
-            Section("Пороги сповіщень") {
-                Field("Попередження, г", d.warn, KeyboardType.Number) { v -> viewModel.edit { copy(warn = v) } }
-                Field("Критично мало, г", d.crit, KeyboardType.Number) { v -> viewModel.edit { copy(crit = v) } }
-                Field("Вологість — попередження, %", d.humWarn, KeyboardType.Number) { v -> viewModel.edit { copy(humWarn = v) } }
-                Field("Вологість — критично, %", d.humCrit, KeyboardType.Number) { v -> viewModel.edit { copy(humCrit = v) } }
-            }
-
-            Section("Нагрів і філамент") {
-                Field("Стіл перед повторним друком, °C", d.reprintBed, KeyboardType.Number) { v -> viewModel.edit { copy(reprintBed = v) } }
-                Field("Крок ступінчастого нагріву, °C", d.bedStepC, KeyboardType.Number) { v -> viewModel.edit { copy(bedStepC = v) } }
-                Field("Пауза між кроками, с", d.bedStepS, KeyboardType.Number) { v -> viewModel.edit { copy(bedStepS = v) } }
-                Field("Сопло для завантаження філаменту, °C", d.loadTemp, KeyboardType.Number) { v -> viewModel.edit { copy(loadTemp = v) } }
-            }
+                Spacer(Modifier.height(16.dp))
+                    OutlinedButton(
+                        onClick = { viewModel.askReset(true) },
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).height(48.dp),
+                        shape = RoundedCornerShape(24.dp),
+                    ) { Text("Скинути налаштування пристрою", color = MaterialTheme.colorScheme.error) }
+            } else {
+                when (page) {
+                    DeviceSettingsPage.NETWORK -> {
+                    Section("Wi-Fi") {
+                        Field("Назва мережі (SSID)", d.wifiSsid) { v -> viewModel.edit { copy(wifiSsid = v) } }
+                        Secret("Пароль", d.wifiPass, cfg.wifiHasPassword) { v -> viewModel.edit { copy(wifiPass = v) } }
+                    }
+                    Section("Час") {
+                        // FlowRow: in a Row the last chip got squeezed into one letter per line.
+                        FlowRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            TIMEZONE_PRESETS.forEach { (label, tz) ->
+                                FilterChip(
+                                    selected = d.timezone == tz,
+                                    onClick = { viewModel.edit { copy(timezone = tz) } },
+                                    label = { Text(label, fontSize = 12.sp, maxLines = 1) },
+                                )
+                            }
+                        }
+                        Field("Часовий пояс (POSIX TZ)", d.timezone) { v -> viewModel.edit { copy(timezone = v) } }
+                    }
+                    }
+                    DeviceSettingsPage.TELEGRAM -> {
+                    Section("Telegram") {
+                        Toggle("Надсилати звіти й алерти", d.telegramEnabled) { v -> viewModel.edit { copy(telegramEnabled = v) } }
+                        Secret("Токен бота", d.telegramToken, cfg.telegramHasToken) { v -> viewModel.edit { copy(telegramToken = v) } }
+                        val chatIsBot = d.telegramChat.trim().let { it.startsWith("@") && it.endsWith("bot", ignoreCase = true) }
+                        Field(
+                            "Chat ID",
+                            d.telegramChat,
+                            KeyboardType.Text,
+                            supporting = if (chatIsBot) {
+                                "Це ім'я бота: Telegram не дозволяє боту писати іншому боту. Потрібен ваш числовий ID — напишіть боту /start і подивіться chat.id у getUpdates або в @userinfobot."
+                            } else {
+                                "Ваш числовий ID (напр. 123456789) або @канал, де бот — адміністратор"
+                            },
+                            isError = chatIsBot,
+                        ) { v -> viewModel.edit { copy(telegramChat = v) } }
+                    }
+                    }
+                    DeviceSettingsPage.PRINTER -> {
+                    Section("Принтер Bambu (LAN)") {
+                        Toggle("Підключатися до принтера", d.bambuEnabled) { v -> viewModel.edit { copy(bambuEnabled = v) } }
+                        Field("IP-адреса", d.bambuHost, KeyboardType.Uri) { v -> viewModel.edit { copy(bambuHost = v) } }
+                        Field("Серійний номер", d.bambuSerial) { v -> viewModel.edit { copy(bambuSerial = v) } }
+                        Secret("Access code", d.bambuCode, cfg.bambuHasCode) { v -> viewModel.edit { copy(bambuCode = v) } }
+                    }
+                    Section("Нагрів і філамент") {
+                        Field("Стіл перед повторним друком, °C", d.reprintBed, KeyboardType.Number) { v -> viewModel.edit { copy(reprintBed = v) } }
+                        Field("Крок ступінчастого нагріву, °C", d.bedStepC, KeyboardType.Number) { v -> viewModel.edit { copy(bedStepC = v) } }
+                        Field("Пауза між кроками, с", d.bedStepS, KeyboardType.Number) { v -> viewModel.edit { copy(bedStepS = v) } }
+                        Field("Сопло для завантаження філаменту, °C", d.loadTemp, KeyboardType.Number) { v -> viewModel.edit { copy(loadTemp = v) } }
+                    }
+                    }
+                    DeviceSettingsPage.ALERTS -> {
+                    Section("Пороги сповіщень") {
+                        Field("Попередження, г", d.warn, KeyboardType.Number) { v -> viewModel.edit { copy(warn = v) } }
+                        Field("Критично мало, г", d.crit, KeyboardType.Number) { v -> viewModel.edit { copy(crit = v) } }
+                        Field("Вологість — попередження, %", d.humWarn, KeyboardType.Number) { v -> viewModel.edit { copy(humWarn = v) } }
+                        Field("Вологість — критично, %", d.humCrit, KeyboardType.Number) { v -> viewModel.edit { copy(humCrit = v) } }
+                    }
+                    }
+                    DeviceSettingsPage.STATION -> {
+                    Section("Зарядна станція (BLUETTI)") {
+                        Toggle("Опитувати станцію AC50P", d.bluettiEnabled) { v -> viewModel.edit { copy(bluettiEnabled = v) } }
+                        Field(
+                            "Інтервал опитування, с", d.bluettiPoll, KeyboardType.Number,
+                            supporting = "Поки йде опитування (~3 с), застосунок BLUETTI не підключиться",
+                        ) { v -> viewModel.edit { copy(bluettiPoll = v) } }
+                        Field("Ємність станції, Вт·год", d.powerCapacity, KeyboardType.Number) { v -> viewModel.edit { copy(powerCapacity = v) } }
+                        Field("Заряд — попередження, %", d.socWarn, KeyboardType.Number) { v -> viewModel.edit { copy(socWarn = v) } }
+                        Field("Заряд — критично, %", d.socCrit, KeyboardType.Number) { v -> viewModel.edit { copy(socCrit = v) } }
+                        Field(
+                            "Відключення світла після, с", d.outageDelay, KeyboardType.Number,
+                            supporting = "Скільки мережі немає, перш ніж надіслати алерт",
+                        ) { v -> viewModel.edit { copy(outageDelay = v) } }
+                        Field(
+                            "Пауза друку при заряді, %", d.pausePrintSoc, KeyboardType.Number,
+                            supporting = "0 — не ставити друк на паузу автоматично",
+                        ) { v -> viewModel.edit { copy(pausePrintSoc = v) } }
+                    }
+                    }
+                }
 
             Button(
                 onClick = viewModel::save,
-                enabled = !state.isSaving,
+                enabled = !state.isSaving && d != ConfigDraft.from(cfg),
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).height(48.dp),
                 shape = RoundedCornerShape(24.dp),
             ) { Text(if (state.isSaving) "Зберігаю…" else "Зберегти на пристрої") }
-
-            Spacer(Modifier.height(16.dp))
-
-            OutlinedButton(
-                onClick = { viewModel.askReset(true) },
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).height(48.dp),
-                shape = RoundedCornerShape(24.dp),
-            ) { Text("Скинути налаштування пристрою", color = MaterialTheme.colorScheme.error) }
+            }
 
             Spacer(Modifier.height(24.dp))
         }
@@ -192,11 +229,45 @@ fun DeviceSettingsScreen(
             onDismissRequest = { viewModel.askReset(false) },
             title = { Text("Скинути налаштування?") },
             text = {
-                Text("Wi-Fi, Telegram, принтер, пороги й нагрів повернуться до заводських. Котушка й калібрування ваг лишаться.")
+                Text("Wi-Fi, Telegram, принтер, пороги, нагрів і зарядна станція повернуться до заводських. Котушка й калібрування ваг лишаться.")
             },
             confirmButton = { TextButton(onClick = viewModel::resetConfig) { Text("Скинути") } },
             dismissButton = { TextButton(onClick = { viewModel.askReset(false) }) { Text("Скасувати") } },
         )
+    }
+}
+
+enum class DeviceSettingsPage(val title: String) {
+    NETWORK("Мережа і час"),
+    TELEGRAM("Telegram"),
+    PRINTER("Принтер і нагрів"),
+    ALERTS("Пороги сповіщень"),
+    STATION("Зарядна станція");
+
+    fun summary(c: ConfigData): String = when (this) {
+        NETWORK -> c.wifiSsid.ifEmpty { "Wi-Fi не налаштовано" }
+        TELEGRAM -> if (c.telegramEnabled) "Увімкнено" else "Вимкнено"
+        PRINTER -> if (c.bambuEnabled) "Bambu · ${c.mqttHost} · стіл ${c.reprintBedCelsius} °C" else "Підключення вимкнено"
+        ALERTS -> "Філамент ${c.warnGrams} / ${c.critGrams} г · вологість ${c.humWarnPct} / ${c.humCritPct} %"
+        STATION -> if (c.bluettiEnabled) "Опитування раз на ${c.bluettiPollSeconds} с" else "Вимкнено"
+    }
+}
+
+@Composable
+private fun PageRow(title: String, summary: String, onClick: () -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.bodyMedium.copy(fontSize = 15.sp))
+            Text(
+                summary,
+                style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Text("›", style = MaterialTheme.typography.titleMedium.copy(fontSize = 20.sp), color = MaterialTheme.colorScheme.primary)
     }
 }
 

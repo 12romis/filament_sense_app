@@ -4,7 +4,9 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.filament.sense.domain.model.CommandOutcome
 import com.filament.sense.domain.model.ConfigData
+import com.filament.sense.domain.model.DeviceSnapshot
 import com.filament.sense.domain.model.DeviceState
+import com.filament.sense.domain.model.PowerStatus
 import com.filament.sense.domain.model.PrinterStatus
 import com.filament.sense.domain.model.SpoolSlot
 import com.filament.sense.domain.repository.DeviceRepository
@@ -28,6 +30,9 @@ class PrinterViewModel @Inject constructor(
 ) : ViewModel() {
 
     val deviceState: StateFlow<DeviceState> = deviceRepository.deviceState
+    val snapshot: StateFlow<DeviceSnapshot?> = deviceRepository.snapshot
+    /** Power station; null or !enabled = not shown. */
+    val powerStatus: StateFlow<PowerStatus?> = deviceRepository.powerStatus
     /** Defaults for the reprint bed temperature and filament load temperature. */
     val config: StateFlow<ConfigData?> = deviceRepository.config
     val printerStatus: StateFlow<PrinterStatus?> = printer.status
@@ -37,20 +42,9 @@ class PrinterViewModel @Inject constructor(
         .map { spools -> spools.firstOrNull { it.isActive } }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
-    private val _lastSyncTime = MutableStateFlow<Long?>(null)
-    val lastSyncTime: StateFlow<Long?> = _lastSyncTime.asStateFlow()
-
     /** Result of the last command; the screen shows it in a snackbar and calls [clearMessage]. */
     private val _message = MutableStateFlow<String?>(null)
     val message: StateFlow<String?> = _message.asStateFlow()
-
-    init {
-        viewModelScope.launch {
-            printer.status.collect { status ->
-                if (status != null) _lastSyncTime.value = System.currentTimeMillis()
-            }
-        }
-    }
 
     private fun run(showSuccess: Boolean = true, block: suspend () -> CommandOutcome) {
         viewModelScope.launch {

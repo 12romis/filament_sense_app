@@ -4,6 +4,10 @@ import android.util.Log
 import com.filament.sense.data.ble.DeviceLink
 import com.filament.sense.data.ble.BleResult
 import com.filament.sense.data.ble.protocol.HistoryRecordDto
+import com.filament.sense.data.local.dao.PowerHistoryDao
+import com.filament.sense.data.local.entity.PowerHistoryEntity
+import com.filament.sense.data.ble.protocol.PowerCodec
+import com.filament.sense.domain.model.PowerStatus
 import com.filament.sense.data.local.dao.HistoryDao
 import com.filament.sense.data.local.entity.HistoryEntity
 import com.filament.sense.domain.model.DeviceState
@@ -31,6 +35,7 @@ const val HISTORY_PAGE = 500
 class HistoryRepositoryImpl @Inject constructor(
     private val bleManager: DeviceLink,
     private val historyDao: HistoryDao,
+    private val powerDao: PowerHistoryDao,
 ) : HistoryRepository {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -65,6 +70,7 @@ class HistoryRepositoryImpl @Inject constructor(
             if (result !is BleResult.Ok || page < HISTORY_PAGE || newest == 0L) break
             cursor = newest / 1000L + 1
         }
+        if (result is BleResult.Ok) syncPower()
         _syncState.value = when (result) {
             is BleResult.Ok -> HistorySyncState.Done((historyDao.count() - before).toLong(), System.currentTimeMillis())
             is BleResult.Error -> HistorySyncState.Failed(errorText(result.code, result.message)).also {
@@ -72,6 +78,67 @@ class HistoryRepositoryImpl @Inject constructor(
             }
         }
     }
+
+    // F8: power records live in the same device journal but come only with kind "power".
+    // Firmware before F8 ignores "kind" and sends ordinary records: those are skipped here.
+    private suspend fun syncPower() {
+        var cursor = (powerDao.newestTimestamp() ?: 0L) / 1000L + 1
+        if (cursor <= 1) cursor = 0L
+        while (true) {
+            var newest = 0L
+            val result = bleManager.syncHistory(cursor, HISTORY_PAGE, kind = "power") { batch ->
+                val power = batch.mapNotNull { r -> r.power?.let { toPowerEntity(r.timestampMs, it) } }
+                if (power.isNotEmpty()) powerDao.insertAll(power)
+                newest = maxOf(newest, batch.maxOf { it.timestampMs })
+            }
+            val page = (result as? BleResult.Ok)?.res?.optLong("count") ?: 0L
+            if (result !is BleResult.Ok) {
+                Log.w(TAG, "power history sync failed: ${(result as BleResult.Error).code}")
+                return
+            }
+            Log.d(TAG, "power history page: $page records")
+            if (page < HISTORY_PAGE || newest == 0L) return
+            cursor = newest / 1000L + 1
+        }
+    }
+
+    override fun powerHistory(sinceMs: Long): Flow<List<PowerStatus>> =
+        powerDao.since(sinceMs).map { list -> list.map { it.toPowerStatus() } }
+
+    private fun toPowerEntity(ts: Long, p: PowerStatus) = PowerHistoryEntity(
+        timestamp = ts,
+        socPercent = p.socPercent,
+        acInWatts = p.acInWatts,
+        dcInWatts = p.dcInWatts,
+        acOutWatts = p.acOutWatts,
+        dcOutWatts = p.dcOutWatts,
+        gridVolts = p.gridVolts,
+        runtimeMinutes = p.runtimeMinutes,
+        flags = (if (p.gridPresent) PowerCodec.Flags.GRID else 0) or
+            (if (p.charging) PowerCodec.Flags.CHARGING else 0) or
+            (if (p.acOn) PowerCodec.Flags.AC_ON else 0) or
+            (if (p.dcOn) PowerCodec.Flags.DC_ON else 0) or
+            (if (p.onBattery) PowerCodec.Flags.ON_BATTERY else 0),
+    )
+
+    private fun PowerHistoryEntity.toPowerStatus() = PowerStatus(
+        socPercent = socPercent,
+        acInWatts = acInWatts,
+        dcInWatts = dcInWatts,
+        acOutWatts = acOutWatts,
+        dcOutWatts = dcOutWatts,
+        gridVolts = gridVolts,
+        runtimeMinutes = runtimeMinutes,
+        gridPresent = flags and PowerCodec.Flags.GRID != 0,
+        charging = flags and PowerCodec.Flags.CHARGING != 0,
+        acOn = flags and PowerCodec.Flags.AC_ON != 0,
+        dcOn = flags and PowerCodec.Flags.DC_ON != 0,
+        onBattery = flags and PowerCodec.Flags.ON_BATTERY != 0,
+        fresh = true,
+        enabled = true,
+        ageMinutes = 0,
+        timestampMs = timestamp,
+    )
 
     override fun spoolHistory(spoolId: Int, sinceMs: Long): Flow<List<Measurement>> =
         historyDao.forSpool(spoolId.toLong(), sinceMs).map { list -> list.mapNotNull { it.toMeasurement() } }

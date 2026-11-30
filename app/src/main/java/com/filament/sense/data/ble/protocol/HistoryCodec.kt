@@ -1,5 +1,7 @@
 package com.filament.sense.data.ble.protocol
 
+import com.filament.sense.domain.model.PowerStatus
+
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
@@ -13,6 +15,8 @@ data class HistoryRecordDto(
     val humidity: Float?,
     val pressure: Float?,
     val flags: Int,
+    /** Set for power station records (flags bit 7, F8): the other fields are then meaningless. */
+    val power: PowerStatus? = null,
 ) {
     val envValid: Boolean get() = flags and HistoryCodec.FLAG_ENV_VALID != 0
 }
@@ -30,6 +34,7 @@ object HistoryCodec {
     const val FLAG_DURING_PRINT = 1 shl 1
     const val FLAG_ENV_VALID = 1 shl 2
     const val FLAG_PRINTER_RUNNING = 1 shl 3
+    const val FLAG_POWER_RECORD = 1 shl 7
     private const val NONE = Short.MIN_VALUE.toInt()
 
     fun decode(frame: ByteArray): HistoryFrame? {
@@ -59,6 +64,13 @@ object HistoryCodec {
         val hum = b.short.toInt() and 0xFFFF
         val pres = b.short.toInt() and 0xFFFF
         val flags = b.get().toInt() and 0xFF
+        if (flags and FLAG_POWER_RECORD != 0) {
+            return HistoryRecordDto(
+                timestampMs = ts * 1000L, spoolId = 0, grossGrams = null, remainingGrams = null,
+                temperature = null, humidity = null, pressure = null, flags = flags,
+                power = PowerCodec.fromHistory(ts * 1000L, spool, gross, remaining, temp, hum, pres),
+            )
+        }
         val env = flags and FLAG_ENV_VALID != 0 && temp != NONE
         return HistoryRecordDto(
             timestampMs = ts * 1000L,

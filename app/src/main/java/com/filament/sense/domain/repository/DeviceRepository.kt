@@ -1,5 +1,7 @@
 package com.filament.sense.domain.repository
 
+import com.filament.sense.domain.model.BluettiStatus
+import com.filament.sense.domain.model.PowerStatus
 import com.filament.sense.domain.model.CalibrationInfo
 import com.filament.sense.domain.model.CommandOutcome
 import com.filament.sense.domain.model.ConfigData
@@ -21,6 +23,8 @@ interface DeviceRepository {
 
     /** Latest STATE packet; null without a connection. */
     val snapshot: StateFlow<DeviceSnapshot?>
+    /** F8: power station snapshot from the device; null until the first POWER packet. */
+    val powerStatus: StateFlow<PowerStatus?>
     val events: SharedFlow<DeviceEvent>
     val linkIssue: StateFlow<LinkIssue>
     /** Device settings (get_config), refreshed on connect and on config_changed. */
@@ -54,6 +58,8 @@ interface DeviceRepository {
     suspend fun sendManualReport(): CommandOutcome
 
     suspend fun calibrationInfo(): CalibrationInfo?
+    /** F8: bluetti_status; [forget] makes the device search for the station again. */
+    suspend fun bluettiStatus(forget: Boolean = false): BluettiStatus?
     /** Empty platform → zero offset. */
     suspend fun calibrateZero(): CommandOutcome
     /** Known weight on the platform → units per gram; the message carries the check reading. */

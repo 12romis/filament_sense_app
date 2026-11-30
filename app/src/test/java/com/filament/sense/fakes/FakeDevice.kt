@@ -8,6 +8,7 @@ import com.filament.sense.domain.model.DeviceEvent
 import com.filament.sense.domain.model.DeviceSnapshot
 import com.filament.sense.domain.model.DeviceState
 import com.filament.sense.domain.model.LinkIssue
+import com.filament.sense.domain.model.PowerStatus
 import com.filament.sense.domain.model.PrinterStatus
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -48,6 +49,7 @@ class FakeDeviceLink : DeviceLink {
     override val deviceState = MutableStateFlow(DeviceState.DISCONNECTED)
     override val snapshot = MutableStateFlow<DeviceSnapshot?>(null)
     override val printerStatus = MutableStateFlow<PrinterStatus?>(null)
+    override val powerStatus = MutableStateFlow<PowerStatus?>(null)
     override val events = MutableSharedFlow<DeviceEvent>(extraBufferCapacity = 16)
     override val linkIssue = MutableStateFlow(LinkIssue.NONE)
 
@@ -64,7 +66,11 @@ class FakeDeviceLink : DeviceLink {
     }
 
     /** Every call returns the next page of [historyBatches] (one list = one page). */
-    override suspend fun syncHistory(sinceSeconds: Long, limit: Int, onBatch: suspend (List<HistoryRecordDto>) -> Unit): BleResult {
+    val historyKinds = mutableListOf<String?>()
+
+    override suspend fun syncHistory(sinceSeconds: Long, limit: Int, kind: String?, onBatch: suspend (List<HistoryRecordDto>) -> Unit): BleResult {
+        historyKinds += kind
+        if (kind == "power") return BleResult.Ok(JSONObject().put("count", 0))
         historySince += sinceSeconds
         val page = historyBatches.getOrNull(historySince.size - 1) ?: emptyList()
         if (page.isNotEmpty()) onBatch(page)

@@ -52,6 +52,8 @@ import com.filament.sense.R
 import com.filament.sense.domain.model.DeviceState
 import com.filament.sense.domain.model.SpoolSlot
 import com.filament.sense.ui.components.DeviceIllustration
+import com.filament.sense.ui.components.PowerCard
+import com.filament.sense.ui.components.PrinterCard
 import com.filament.sense.ui.components.BottomNav
 import com.filament.sense.ui.components.DataRow
 import com.filament.sense.ui.components.EnvDataCard
@@ -158,6 +160,15 @@ fun HomeScreen(
                 )
                 Spacer(modifier = Modifier.height(12.dp))
 
+                PrinterCard(
+                    state = state.printerState,
+                    status = state.printer,
+                    modifier = Modifier
+                        .padding(horizontal = 16.dp)
+                        .clickable { navController.navigateToTab(Screen.Printer.route) },
+                )
+                Spacer(modifier = Modifier.height(12.dp))
+
                 // ── Active spool card ────────────────────────────────────
                 state.activeSpool?.let { spool ->
                     ActiveSpoolCard(
@@ -168,6 +179,20 @@ fun HomeScreen(
                         modifier = Modifier.padding(horizontal = 16.dp),
                     )
                     Spacer(modifier = Modifier.height(12.dp))
+                }
+
+                // Environment is not tied to a spool (contract v2 STATE).
+                state.envData?.let { env ->
+                    EnvDataCard(
+                        envData = env,
+                        modifier = Modifier
+                            .padding(horizontal = 16.dp)
+                            .clickable { navController.navigate(Screen.Environment.route) },
+                    )
+                    Spacer(modifier = Modifier.height(12.dp))
+                }
+
+                if (state.activeSpool != null) {
                     WeightHistoryChart(
                         measurements = state.activeMeasurements,
                         modifier = Modifier.padding(horizontal = 16.dp),
@@ -177,14 +202,14 @@ fun HomeScreen(
                 }
             }
 
-            // Environment is no longer tied to a spool (contract v2 STATE).
+            // F8: power station, only when the device reports one.
             if (!isEmptyState) {
-                state.envData?.let { env ->
-                    EnvDataCard(
-                        envData = env,
+                state.power?.takeIf { it.enabled }?.let { power ->
+                    PowerCard(
+                        status = power,
                         modifier = Modifier
                             .padding(horizontal = 16.dp)
-                            .clickable { navController.navigate(Screen.Environment.route) },
+                            .clickable { navController.navigate(Screen.Power.route) },
                     )
                     Spacer(modifier = Modifier.height(12.dp))
                 }

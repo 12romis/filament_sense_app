@@ -55,6 +55,8 @@ object BleDataParser {
         val alerts = res.optJSONObject("alerts") ?: JSONObject()
         val printer = res.optJSONObject("printer") ?: JSONObject()
         val ble = res.optJSONObject("ble") ?: JSONObject()
+        val bluetti = res.optJSONObject("bluetti") ?: JSONObject()
+        val power = res.optJSONObject("power") ?: JSONObject()
         val d = ConfigData()
         return ConfigData(
             wifiSsid = wifi.optString("ssid", ""),
@@ -76,6 +78,13 @@ object BleDataParser {
             reprintBedCelsius = printer.optInt("reprint_bed_c", d.reprintBedCelsius),
             loadTempCelsius = printer.optInt("load_temp_c", d.loadTempCelsius),
             bleName = ble.optString("name", d.bleName),
+            bluettiEnabled = bluetti.optBoolean("enabled", d.bluettiEnabled),
+            bluettiPollSeconds = bluetti.optInt("poll_s", d.bluettiPollSeconds),
+            powerCapacityWh = power.optInt("capacity_wh", d.powerCapacityWh),
+            powerSocWarn = power.optInt("soc_warn", d.powerSocWarn),
+            powerSocCrit = power.optInt("soc_crit", d.powerSocCrit),
+            powerOutageDelaySeconds = power.optInt("outage_delay_s", d.powerOutageDelaySeconds),
+            powerPausePrintSoc = power.optInt("pause_print_soc", d.powerPausePrintSoc),
         )
     }
 

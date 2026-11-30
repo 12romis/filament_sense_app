@@ -21,6 +21,14 @@ data class ConfigData(
     val reprintBedCelsius: Int = 55,
     val loadTempCelsius: Int = 220,
     val bleName: String = "FilamentSense",
+    // F8: power station (contract v2 §8, config schema v2)
+    val bluettiEnabled: Boolean = false,
+    val bluettiPollSeconds: Int = 60,
+    val powerCapacityWh: Int = 512,
+    val powerSocWarn: Int = 30,
+    val powerSocCrit: Int = 15,
+    val powerOutageDelaySeconds: Int = 60,
+    val powerPausePrintSoc: Int = 0,
 )
 
 /** calib_get. */

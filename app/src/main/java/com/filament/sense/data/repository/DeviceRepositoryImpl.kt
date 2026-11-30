@@ -4,6 +4,8 @@ import com.filament.sense.data.ble.BleDataParser
 import com.filament.sense.data.ble.BleManager
 import com.filament.sense.data.ble.BleResult
 import com.filament.sense.data.connection.ConnectionManager
+import com.filament.sense.domain.model.BluettiStatus
+import com.filament.sense.domain.model.PowerStatus
 import com.filament.sense.domain.model.CalibrationInfo
 import com.filament.sense.domain.model.CommandOutcome
 import com.filament.sense.domain.model.ConfigData
@@ -38,6 +40,7 @@ class DeviceRepositoryImpl @Inject constructor(
     override val lastConnectedMac: String? get() = bleManager.lastConnectedMac
     override val wasManualDisconnect: Boolean get() = bleManager.wasManualDisconnect
     override val snapshot: StateFlow<DeviceSnapshot?> = bleManager.snapshot
+    override val powerStatus: StateFlow<PowerStatus?> = bleManager.powerStatus
     override val events: SharedFlow<DeviceEvent> = bleManager.events
     override val linkIssue: StateFlow<LinkIssue> = bleManager.linkIssue
 
@@ -92,6 +95,21 @@ class DeviceRepositoryImpl @Inject constructor(
 
     override suspend fun setAlertThresholds(warnGrams: Int, critGrams: Int): CommandOutcome =
         updateConfig(mapOf("alerts.warn" to warnGrams, "alerts.crit" to critGrams), "Пороги збережено на пристрої")
+
+    override suspend fun bluettiStatus(forget: Boolean): BluettiStatus? {
+        val args = if (forget) JSONObject().put("forget", true) else JSONObject()
+        val res = (bleManager.command("bluetti_status", args) as? BleResult.Ok)?.res ?: return null
+        return BluettiStatus(
+            enabled = res.optBoolean("enabled"),
+            found = res.optBoolean("found"),
+            name = res.optString("name"),
+            polls = res.optLong("polls"),
+            failures = res.optLong("failures"),
+            lastError = res.optString("last_error"),
+            lastPollMs = res.optLong("poll_ms"),
+            fresh = res.optBoolean("fresh"),
+        )
+    }
 
     override suspend fun calibrationInfo(): CalibrationInfo? =
         (bleManager.command("calib_get") as? BleResult.Ok)?.let { BleDataParser.parseCalibration(it.res) }

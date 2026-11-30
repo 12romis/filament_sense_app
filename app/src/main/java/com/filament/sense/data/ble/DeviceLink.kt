@@ -5,6 +5,7 @@ import com.filament.sense.domain.model.DeviceEvent
 import com.filament.sense.domain.model.DeviceSnapshot
 import com.filament.sense.domain.model.DeviceState
 import com.filament.sense.domain.model.LinkIssue
+import com.filament.sense.domain.model.PowerStatus
 import com.filament.sense.domain.model.PrinterStatus
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -18,6 +19,8 @@ interface DeviceLink {
     val deviceState: StateFlow<DeviceState>
     val snapshot: StateFlow<DeviceSnapshot?>
     val printerStatus: StateFlow<PrinterStatus?>
+    /** F8: power station snapshot (POWER characteristic); null until the first read. */
+    val powerStatus: StateFlow<PowerStatus?>
     val events: SharedFlow<DeviceEvent>
     val linkIssue: StateFlow<LinkIssue>
 
@@ -31,6 +34,7 @@ interface DeviceLink {
     suspend fun syncHistory(
         sinceSeconds: Long,
         limit: Int,
+        kind: String? = null,
         onBatch: suspend (List<HistoryRecordDto>) -> Unit,
     ): BleResult
 }

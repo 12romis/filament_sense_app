@@ -263,7 +263,7 @@ fun SettingsScreen(
             SettingsCard(title = "Налаштування FilamentSense") {
                 NavRow(
                     title = "Налаштування пристрою",
-                    subtitle = "Wi-Fi, Telegram, принтер, пороги, нагрів",
+                    subtitle = "Мережа, Telegram, принтер, пороги, зарядна станція",
                     enabled = isConnected,
                     onClick = { navController.navigate(Screen.DeviceSettings.route) },
                 )

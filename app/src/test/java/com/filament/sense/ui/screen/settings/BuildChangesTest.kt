@@ -41,4 +41,18 @@ class BuildChangesTest {
         assertNotNull(buildChanges(original, base.copy(timezone = " ")).error)
         assertTrue(buildChanges(original, base.copy(reprintBed = "60")).changes["printer.reprint_bed_c"] == 60)
     }
+
+    @Test
+    fun powerStationSettings() {
+        val base = ConfigDraft.from(original)
+        val r = buildChanges(original, base.copy(bluettiEnabled = true, bluettiPoll = "120", pausePrintSoc = "20"))
+        assertNull(r.error)
+        assertEquals(mapOf("bluetti.enabled" to true, "bluetti.poll_s" to 120, "power.pause_print_soc" to 20), r.changes)
+
+        assertNotNull(buildChanges(original, base.copy(bluettiPoll = "10")).error)       // below 20 s
+        assertNotNull(buildChanges(original, base.copy(powerCapacity = "50")).error)
+        assertNotNull(buildChanges(original, base.copy(socCrit = "30")).error)           // crit >= warn
+        assertNotNull(buildChanges(original, base.copy(outageDelay = "5")).error)
+        assertNotNull(buildChanges(original, base.copy(pausePrintSoc = "60")).error)
+    }
 }

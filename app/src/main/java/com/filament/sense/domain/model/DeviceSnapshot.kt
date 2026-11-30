@@ -28,6 +28,10 @@ data class DeviceSnapshot(
     val pairingWindow: Boolean,
     val configIncomplete: Boolean,
     val spoolPlausible: Boolean,
+    /** F8: the device has fresh data from the power station. */
+    val powerLink: Boolean = false,
+    /** F8: power outage confirmed, the station runs on battery. */
+    val powerOnBattery: Boolean = false,
     val printerState: String,
     /** Stepped bed heating or reprint wait in progress on the device. */
     val printerBusy: Boolean,

@@ -8,6 +8,8 @@ import com.filament.sense.data.local.MIGRATION_2_3
 import com.filament.sense.data.local.MIGRATION_3_4
 import com.filament.sense.data.local.MIGRATION_4_5
 import com.filament.sense.data.local.MIGRATION_5_6
+import com.filament.sense.data.local.MIGRATION_6_7
+import com.filament.sense.data.local.dao.PowerHistoryDao
 import com.filament.sense.data.local.dao.HistoryDao
 import com.filament.sense.data.local.dao.SpoolDao
 import com.filament.sense.data.repository.DeviceRepositoryImpl
@@ -55,7 +57,7 @@ abstract class AppModule {
                 context,
                 AppDatabase::class.java,
                 "filament_sense.db",
-            ).addMigrations(MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
+            ).addMigrations(MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7)
                 // R8: no silent wipe on upgrades. Only v1 (before any migration existed) and
                 // downgrades start from an empty database.
                 .fallbackToDestructiveMigrationFrom(true, 1)
@@ -73,5 +75,8 @@ abstract class AppModule {
         @Provides
         @Singleton
         fun provideHistoryDao(db: AppDatabase): HistoryDao = db.historyDao()
+
+        @Provides
+        fun providePowerHistoryDao(db: AppDatabase): PowerHistoryDao = db.powerHistoryDao()
     }
 }

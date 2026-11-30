@@ -26,6 +26,8 @@ object StateCodec {
         const val CONFIG_INCOMPLETE = 1 shl 11
         const val SPOOL_PLAUSIBLE = 1 shl 12
         const val CLOUD_LINK = 1 shl 13
+        const val POWER_ON_BATTERY = 1 shl 14
+        const val POWER_LINK = 1 shl 15
     }
 
     private val PRINTER_STATES =
@@ -83,6 +85,8 @@ object StateCodec {
             pairingWindow = has(Flags.PAIRING_WINDOW),
             configIncomplete = has(Flags.CONFIG_INCOMPLETE),
             spoolPlausible = has(Flags.SPOOL_PLAUSIBLE),
+            powerLink = has(Flags.POWER_LINK),
+            powerOnBattery = has(Flags.POWER_LINK) && has(Flags.POWER_ON_BATTERY),
             printerState = PRINTER_STATES.getOrElse(printerState) { "UNKNOWN" },
             printerBusy = printerCmdState != 0,
             deviceTimeMs = if (deviceTs == 0L) null else deviceTs * 1000L,

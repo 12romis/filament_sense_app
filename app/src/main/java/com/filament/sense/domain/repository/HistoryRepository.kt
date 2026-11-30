@@ -1,6 +1,7 @@
 package com.filament.sense.domain.repository
 
 import com.filament.sense.domain.model.Measurement
+import com.filament.sense.domain.model.PowerStatus
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 
@@ -23,4 +24,6 @@ interface HistoryRepository {
     fun spoolHistoryBucketed(spoolId: Int, sinceMs: Long): Flow<List<Measurement>>
     /** Temperature / humidity in the box, independent of spools. */
     fun environment(sinceMs: Long): Flow<List<Measurement>>
+    /** F8: power station history (charge, grid, load), oldest first. */
+    fun powerHistory(sinceMs: Long): Flow<List<PowerStatus>>
 }

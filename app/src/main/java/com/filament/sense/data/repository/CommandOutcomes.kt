@@ -17,6 +17,7 @@ fun errorText(code: String, deviceMessage: String): String = when (code) {
     "printer_offline" -> "Немає зв'язку з принтером"
     "no_file" -> "Немає файлу для повторного друку"
     "queue_full" -> "Пристрій зайнятий — спробуй за мить"
+    "stale_gatt" -> "Прошивка змінилась — перепідключаюсь, спробуй за кілька секунд"
     "invalid_args" -> "Некоректні дані: $deviceMessage"
     else -> if (deviceMessage.isNotBlank()) "Помилка пристрою: $deviceMessage" else "Помилка пристрою ($code)"
 }
